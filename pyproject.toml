@@ -1,0 +1,39 @@
+[build-system]
+requires = ["setuptools==80.10.2", "wheel==0.48.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "wamith"
+version = "0.1.0"
+description = "Wamith local Arabic OCR, incorporating the modified Waraqa engine"
+readme = "README.md"
+requires-python = ">=3.12"
+license-files = ["LICENSE", "NOTICE"]
+dependencies = ["fonttools", "huggingface_hub", "numpy", "onnxruntime", "opencv-python-headless", "pikepdf", "pillow", "pyclipper", "pypdfium2", "pymupdf", "lxml", "jsonschema"]
+
+[project.optional-dependencies]
+studio = ["gradio==6.0.0","fastapi","uvicorn","filelock","psutil","python-multipart","httpx","onnx","safetensors","rapidfuzz"]
+data = ["pyarrow","rapidfuzz"]
+train = ["torch","torchvision","safetensors","scipy","onnx","onnxscript","transformers","accelerate","timm"]
+bench = ["apted","beautifulsoup4","distance","levenshtein","lxml","pyarrow","sacrebleu"]
+test = ["pytest","playwright"]
+table-eval = ["reportlab==5.1.3","arabic-reshaper==3.1.0","python-bidi==0.6.12"]
+
+[project.scripts]
+waraqa = "waraqa.cli:main"
+wamith = "wamith_engine.__main__:main"
+wamith-studio = "web.main:main"
+wamith-api = "web.api.server:main"
+
+[tool.setuptools]
+packages = ["wamith_engine", "waraqa", "waraqa.book", "web", "web.api", "web.core", "web.ui", "data", "train", "eval"]
+package-dir = {wamith_engine = "src/wamith_engine", waraqa = "src/waraqa"}
+include-package-data = false
+
+[tool.setuptools.package-data]
+wamith_engine = ["*.json"]
+web = ["assets/*.js"]
+data = ["benchmark_exclusions.bin.gz"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests","web","checks"]

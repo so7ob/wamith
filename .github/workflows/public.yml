@@ -1,0 +1,36 @@
+name: Public checks
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  target:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check branch policy
+        env:
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          BASE_REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          case "$GITHUB_BASE_REF" in
+            main) test "$HEAD_REPO" = "$BASE_REPO" && test "$GITHUB_HEAD_REF" = develop || exit 1 ;;
+            develop)
+              if [ "$GITHUB_HEAD_REF" = main ]; then
+                test "$HEAD_REPO" = "$BASE_REPO"
+              else
+                echo "$GITHUB_HEAD_REF" | grep -Eq '^(feature|fix|refactor|docs|chore)/[a-z0-9]+(-[a-z0-9]+)*$'
+              fi ;;
+            *) exit 1 ;;
+          esac
+  public:
+    needs: target
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Build and run public tests
+        run: bash scripts/public.sh
