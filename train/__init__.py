@@ -1,0 +1,1 @@
+"""Wamith training compatibility modules."""
