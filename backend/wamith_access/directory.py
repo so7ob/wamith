@@ -1,0 +1,248 @@
+"""Administrative matching uses the controlled HR roster and live directory subjects."""
+
+from uuid import uuid4
+from typing import Literal
+import json
+from fastapi import Request
+from pydantic import BaseModel, ConfigDict, Field
+from .core import query, event, enroll, sha, revoke
+from . import providers as p
+
+
+class Change(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+
+
+class Branch(Change):
+    name: str = Field(min_length=1, max_length=100)
+    code: str = Field(pattern="^[a-zA-Z0-9-]{2,18}$")
+    id: str | None = None
+
+
+class Name(Change):
+    name: str = Field(min_length=1, max_length=100)
+
+
+class Assign(Change):
+    branch: str
+
+
+class Match(Change):
+    employee: str = Field(min_length=1, max_length=50)
+    provider: Literal["LDAP", "Keycloak"]
+
+
+class Approval(Match):
+    fingerprint: str
+    approval: str = Field(pattern="^[A-Za-z0-9-]{4,60}$")
+
+
+def institution(c, u):
+    return {
+        "name": query(c, "SELECT name FROM organization WHERE id=:org", org=u.org)
+        .one()
+        .name,
+        "branches": query(
+            c,
+            "SELECT id,name,code FROM org_branch WHERE org=:org ORDER BY name",
+            org=u.org,
+        ).all(),
+        "members": query(
+            c,
+            """SELECT a.id,a.label,a.role,m.login,m.employee,m.email,m.branch,m.enabled,m.active
+          FROM membership m JOIN account a ON a.id=m.account WHERE m.org=:org ORDER BY m.employee""",
+            org=u.org,
+        ).all(),
+    }
+
+
+def branch(c, u, change, trace):
+    params = dict(
+        org=u.org,
+        id=change.id or str(uuid4()),
+        name=" ".join(change.name.split()),
+        code=change.code.lower(),
+    )
+    if change.id:
+        if not query(
+            c,
+            "UPDATE org_branch SET name=:name,code=:code WHERE org=:org AND id=:id RETURNING id",
+            **params,
+        ).first():
+            raise PermissionError()
+    else:
+        query(
+            c,
+            "INSERT INTO org_branch(org,id,name,code) VALUES(:org,:id,:name,:code)",
+            **params,
+        )
+    event(c, u.id, "branch.edit" if change.id else "branch.add", params["id"], trace)
+    return {"id": params["id"]}
+
+
+def assign(c, u, account, branch, trace):
+    if not query(
+        c,
+        """UPDATE membership SET branch=:b WHERE org=:org AND account=:a
+      AND EXISTS(SELECT FROM org_branch WHERE id=:b AND org=:org) RETURNING account""",
+        org=u.org,
+        a=account,
+        b=branch,
+    ).first():
+        raise PermissionError()
+    event(c, u.id, "branch.assign", account, trace, reason=branch)
+    return {"ok": True}
+
+
+def verified(employee):
+    (person,) = [
+        v
+        for v in json.loads((p.root() / "roster.json").read_text())
+        if v["employee"] == employee
+    ]
+    (ldap,) = [v for v in p.directory() if v["employee"] == employee]
+    (kc,) = [v for v in p.realm() if v["subject"] == person["sub"]]
+    return person, ldap, kc
+
+
+def provision(c, org, employee):
+    query(
+        c,
+        "SELECT pg_advisory_xact_lock(hashtextextended(:key,0))",
+        key=org + "/" + employee,
+    )
+    old = query(
+        c,
+        "SELECT account FROM membership WHERE org=:o AND employee=:e",
+        o=org,
+        e=employee,
+    ).first()
+    if old:
+        return old.account
+    roster = verified(employee)
+    if not all(row["enabled"] for row in roster[1:]):
+        raise PermissionError()
+    for key, item in zip(("LDAP", "Keycloak"), roster[1:]):
+        if query(
+            c,
+            "SELECT 1 FROM identity_review WHERE org=:o AND issuer=:i AND previous=:s",
+            o=org,
+            i=p.ISSUERS[key],
+            s=item["subject"],
+        ).first():
+            raise ValueError("previously assigned subject")
+    return enroll(c, org, *roster)
+
+
+def reconcile(c, u, account, body, trace):
+    provider = body.provider
+    issuer = p.ISSUERS[provider]
+    target = query(
+        c,
+        """SELECT i.id,i.subject,m.employee FROM identity i
+        JOIN membership m ON m.account=i.account WHERE i.org=:org AND i.account=:a
+        AND i.provider=:p AND i.issuer=:iss FOR UPDATE OF i""",
+        org=u.org,
+        a=account,
+        p=provider,
+        iss=issuer,
+    ).one_or_none()
+    if not target or target.employee != body.employee or account == u.id:
+        raise PermissionError()
+    person, ldap, kc = verified(body.employee)
+    row = ldap if provider == "LDAP" else kc
+    subject = row["subject"]
+    if not row["enabled"] or not subject:
+        raise PermissionError()
+    if query(
+        c,
+        """SELECT 1 FROM identity WHERE org=:org AND issuer=:iss AND subject=:s AND account<>:a
+        UNION ALL SELECT 1 FROM identity_review WHERE org=:org AND issuer=:iss AND previous=:s AND account<>:a""",
+        org=u.org,
+        iss=issuer,
+        s=subject,
+        a=account,
+    ).first():
+        raise ValueError("conflicting institutional record")
+    fp = sha(
+        json.dumps([target.id, body.employee, provider, target.subject, subject, u.id])
+    )
+    if isinstance(body, Approval):
+        if fp != body.fingerprint:
+            raise ValueError("stale approval")
+        query(
+            c,
+            """INSERT INTO identity_review(id,org,account,actor,provider,issuer,previous,replacement,approval,trace)
+            VALUES(:id,:org,:a,:actor,:p,:iss,:old,:new,:ticket,:t)""",
+            id=str(uuid4()),
+            org=u.org,
+            a=account,
+            actor=u.id,
+            p=provider,
+            iss=issuer,
+            old=target.subject,
+            new=subject,
+            ticket=body.approval,
+            t=trace,
+        )
+        query(
+            c,
+            "UPDATE identity SET subject=:s,evidence=:e WHERE id=:id",
+            s=subject,
+            e="directory review " + trace,
+            id=target.id,
+        )
+        revoke(c, account)
+        event(c, u.id, "identity.approve", account, trace, reason=body.approval)
+        return {"ok": True}
+    event(c, u.id, "identity.check", account, trace)
+    return dict(
+        fingerprint=fp,
+        changed=target.subject != subject,
+        employee=person["employee"],
+        old=sha(target.subject)[:12],
+        new=sha(subject)[:12],
+    )
+
+
+def register(api, actor):
+    @api.get("/directory")
+    def info(r: Request):
+        u = actor(r, True)
+        event(r.state.c, u.id, "directory.read", u.org, r.state.trace)
+        return institution(r.state.c, u)
+
+    @api.post("/organization")
+    def rename(r: Request, body: Name):
+        u = actor(r, True)
+        query(
+            r.state.c,
+            "UPDATE organization SET name=:name WHERE id=:org",
+            name=body.name,
+            org=u.org,
+        )
+        event(r.state.c, u.id, "organization.edit", u.org, r.state.trace)
+        return {"ok": True}
+
+    @api.post("/branches")
+    def change_branch(r: Request, body: Branch):
+        return branch(r.state.c, actor(r, True), body, r.state.trace)
+
+    @api.post("/members/{account}/branch")
+    def change_affiliation(r: Request, account: str, body: Assign):
+        return assign(r.state.c, actor(r, True), account, body.branch, r.state.trace)
+
+    @api.post("/members/{account}/check")
+    def check(r: Request, account: str, body: Match):
+        return reconcile(r.state.c, actor(r, True), account, body, r.state.trace)
+
+    @api.post("/members/{account}/approve")
+    def approve(r: Request, account: str, body: Approval):
+        return reconcile(r.state.c, actor(r, True), account, body, r.state.trace)
+
+    @api.post("/enroll")
+    def add(r: Request, body: Match):
+        u = actor(r, True)
+        a = provision(r.state.c, u.org, body.employee)
+        event(r.state.c, u.id, "provision", a, r.state.trace)
+        return {"id": a}

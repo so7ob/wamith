@@ -6,6 +6,7 @@ export type User = {
   login: string
   email: string
   employee: string
+  branch?: string
   provider: string
 }
 export class Failure extends Error {
