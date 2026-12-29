@@ -265,6 +265,9 @@ def create(c, u, body, trace):
         p=body.priority,
     )
     row = row_for(c, key)
+    from .limits import reserve
+
+    reserve(c, row, len(work), new=True)
     attempt(c, row)
     for index, (number, page, seed) in enumerate(work):
         uid = t.uid()
