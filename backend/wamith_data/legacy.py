@@ -64,30 +64,110 @@ class Book:
         self.initial = local(local(path, "original"), "pages")
         self.current = local(local(path, self.info["revision"]), "pages")
         manifest = local(path / "original", "manifest.json")
-        self.names = (
-            [row["id"] for row in json.loads(manifest.read_bytes())["pages"]]
-            if manifest.exists()
-            else list(self.info.get("page_index", {}))
-        )
-        if not self.names:
-            self.names = [p.stem for p in sorted(self.initial.glob("*.json"))]
         self.loaded = 0
+        self.names = {}
+        self.physical = {}
+        self.issues = {}
+        self.unknown = []
+        ids = {}
 
-    def page(self, n):
+        def bind(name, position=None):
+            local(self.initial, name)
+            numeric = re.fullmatch(r"p([0-9]{4,})", name)
+            pos = int(numeric[1]) if numeric else position
+            if type(pos) is not int or not 1 <= pos <= self.count:
+                self.unknown.append(code(name))
+                return
+            if position is not None and position != pos:
+                self.issues[pos] = "conflicting page identifiers"
+                if type(position) is int and 1 <= position <= self.count:
+                    self.issues[position] = "conflicting page identifiers"
+            if pos in self.names and self.names[pos] != name:
+                self.issues[pos] = "ambiguous slot"
+            if name in ids and ids[name] != pos:
+                self.issues[pos] = self.issues[ids[name]] = "ambiguous id"
+            self.names[pos] = name
+            ids[name] = pos
+
+        if manifest.is_file():
+            entries = json.loads(manifest.read_bytes())["pages"]
+            seen = set()
+            for n, row in enumerate(entries, 1):
+                name = row["id"]
+                slot = row.get("position", row.get("number"))
+                if (
+                    not re.fullmatch(r"p[0-9]{4,}", name)
+                    and slot is None
+                    and len(entries) == self.count
+                ):
+                    slot = n
+                bind(name, slot)
+                if name in seen and name in ids:
+                    self.issues[ids[name]] = "duplicate manifest id"
+                seen.add(name)
+        # page_index.number can refer to a noncontiguous PDF selection.
+        for name, meta in self.info.get("page_index", {}).items():
+            number = meta.get("number") if isinstance(meta, dict) else meta
+            slot = meta.get("position") if isinstance(meta, dict) else None
+            if slot is None and not re.fullmatch(r"p[0-9]{4,}", name):
+                slot = number
+            bind(name, slot)
+            if name in ids and type(number) is int:
+                self.physical[ids[name]] = number - 1
+        for folder in [self.initial, self.current]:
+            for f in sorted(folder.glob("*.json")):
+                if f.stem not in ids:
+                    bind(f.stem)
+        for n in range(1, self.count + 1):
+            self.names.setdefault(n, f"p{n:04d}")
+        self.unknown = sorted(set(self.unknown))
+
+    def resolve(self, n):
         if not self.original.is_file():
             raise FileNotFoundError("no original")
         if not 1 <= n <= self.count:
             raise IndexError(n)
-        name = (self.names[n - 1] if n <= len(self.names) else f"p{n:04d}") + ".json"
-
-        def read(directory):
-            path = local(directory, name)
-            return json.loads(path.read_bytes()) if path.is_file() else None
-
-        initial, current = read(self.initial), read(self.current)
+        name = self.names[n]
         self.loaded += 1
-        confidence = read(local(self.path, "original.confidence")) or []
-        return initial, current, confidence
+
+        def read(folder):
+            f = local(folder, name + ".json")
+            return json.loads(f.read_bytes()) if f.is_file() else None
+
+        first, current = read(self.initial), read(self.current)
+        reason = self.issues.get(n)
+        physical = self.physical.get(n, n - 1)
+        for data in (first, current):
+            if data is None:
+                continue
+            if any(data.get(k, name) != name for k in ("id", "page_id")):
+                reason = "conflicting content id"
+            index = (data.get("source") or {}).get("index")
+            if index is not None and (type(index) is not int or index != physical):
+                reason = "conflicting source index"
+        state = (
+            "conflict"
+            if reason
+            else "missing_first"
+            if first is None
+            else "missing_revision"
+            if current is None
+            else "ready"
+        )
+        meta = {
+            "slot": n,
+            "key": code(name),
+            "state": state,
+            "index": physical,
+            "revision_present": current is not None,
+            "reason": reason or state,
+        }
+        if reason:
+            return meta, None, None, []
+        return meta, first, current, read(local(self.path, "original.confidence")) or []
+
+    def page(self, n):
+        return self.resolve(n)[1:]
 
     def files(self):
         for p in sorted(self.path.rglob("*")):
@@ -169,6 +249,7 @@ def scan(root):
         b = Book(manifest.parent)
         counts["books"] += 1
         h = b.fingerprint()
+        slots = []
         if not b.original.is_file():
             status = "missing"
             reason = "source absent"
@@ -179,7 +260,8 @@ def scan(root):
             status = "unknown_owner"
             reason = "no verified identity"
             for n in range(1, b.count + 1):
-                first, current, _ = b.page(n)
+                meta, first, current, _ = b.resolve(n)
+                slots.append(meta)
                 counts["pages"] += 1
                 if first is None:
                     counts["missing_json"] += 1
@@ -194,7 +276,16 @@ def scan(root):
                         counts["verified_pdf"] += 1
             if status == "unknown_owner":
                 books[b.path.name] = h
-        record("books", b.path.name, h, status, reason, pages=b.count)
+        record(
+            "books",
+            b.path.name,
+            h,
+            status,
+            reason,
+            pages=b.count,
+            slots=slots,
+            unresolved=b.unknown,
+        )
     for scope, path in databases(root / "dbs"):
         counts["sqlite"] += 1
         key = path.relative_to(root).as_posix()
