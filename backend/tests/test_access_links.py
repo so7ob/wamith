@@ -114,3 +114,34 @@ def test_concurrent_enrollment(db, monkeypatch):
         assert (
             len(core.query(c, "SELECT * FROM identity WHERE org=:o", o=org).all()) == 2
         )
+
+
+def test_directory_status_does_not_remove_memberships(c, users):
+    org, a, _, admin = users
+    u = Row(org=org, id=admin)
+    core.query(c, "INSERT INTO installation(org,provider) VALUES(:o,'LDAP')", o=org)
+    core.query(
+        c,
+        "INSERT INTO membership(org,account,employee,login,email,active) VALUES(:o,:a,'A','a','a@test',true)",
+        o=org,
+        a=a,
+    )
+    branch = d.branch(c, u, d.Branch(name="One", code="aa"), "trace")["id"]
+    d.assign(c, u, a, branch, "trace")
+    original = d.institution(c, u)
+
+    def state(key, active):
+        return d.set_status(c, u, d.Status(branch=key, active=active), "request")
+
+    with pytest.raises(ValueError):
+        state(None, False)
+    state(branch, False)
+    state(None, False)
+    assert not d.institution(c, u)["active"]
+    with pytest.raises(ValueError):
+        state(branch, True)
+    with pytest.raises(ValueError):
+        d.branch(c, u, d.Branch(name="Two", code="bb"), "trace")
+    state(None, True)
+    state(branch, True)
+    assert original == d.institution(c, u)

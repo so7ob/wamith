@@ -23,6 +23,11 @@ class Name(Change):
     name: str = Field(min_length=1, max_length=100)
 
 
+class Status(Change):
+    branch: str | None
+    active: bool
+
+
 class Assign(Change):
     branch: str
 
@@ -39,12 +44,17 @@ class Approval(Match):
 
 def institution(c, u):
     return {
+        "active": query(
+            c, "SELECT directory_active FROM installation WHERE org=:org", org=u.org
+        )
+        .one()
+        .directory_active,
         "name": query(c, "SELECT name FROM organization WHERE id=:org", org=u.org)
         .one()
         .name,
         "branches": query(
             c,
-            "SELECT id,name,code FROM org_branch WHERE org=:org ORDER BY name",
+            "SELECT id,name,code,active FROM org_branch WHERE org=:org ORDER BY name",
             org=u.org,
         ).all(),
         "members": query(
@@ -56,7 +66,60 @@ def institution(c, u):
     }
 
 
+def directory_lock(c, u):
+    query(c, "SELECT pg_advisory_xact_lock(hashtextextended(:org,9))", org=u.org)
+    return (
+        query(c, "SELECT directory_active FROM installation WHERE org=:org", org=u.org)
+        .one()
+        .directory_active
+    )
+
+
+def set_status(c, u, body, trace):
+    # Status applies to the organizational record. It never rewrites a membership.
+    parent = directory_lock(c, u)
+    if body.branch is not None:
+        if body.active and not parent:
+            raise ValueError("inactive parent")
+        if not query(
+            c,
+            "UPDATE org_branch SET active=:active WHERE org=:org AND id=:branch RETURNING id",
+            active=body.active,
+            org=u.org,
+            branch=body.branch,
+        ).first():
+            raise PermissionError()
+        scope = "branch"
+    else:
+        if (
+            not body.active
+            and query(
+                c,
+                "SELECT 1 FROM org_branch WHERE org=:org AND active LIMIT 1",
+                org=u.org,
+            ).first()
+        ):
+            raise ValueError("active branches")
+        query(
+            c,
+            "UPDATE installation SET directory_active=:active WHERE org=:org",
+            org=u.org,
+            active=body.active,
+        )
+        scope = "organization"
+    event(
+        c,
+        u.id,
+        scope + (".activate" if body.active else ".deactivate"),
+        body.branch or u.org,
+        trace,
+    )
+    return {"active": body.active}
+
+
 def branch(c, u, change, trace):
+    if not change.id and not directory_lock(c, u):
+        raise ValueError("inactive parent")
     params = dict(
         org=u.org,
         id=change.id or str(uuid4()),
@@ -230,6 +293,11 @@ def register(api, actor):
         u = actor(r, True)
         event(r.state.c, u.id, "directory.read", u.org, r.state.trace)
         return institution(r.state.c, u)
+
+    @api.post("/directory/state")
+    def record_status(r: Request, body: Status):
+        """Set a directory flag only. Do not revoke accounts or reassign files."""
+        return set_status(r.state.c, actor(r, True), body, r.state.trace)
 
     @api.post("/organization")
     def rename(r: Request, body: Name):
