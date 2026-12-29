@@ -57,3 +57,32 @@ python -m wamith_data.reconcile
 ```
 
 The first resume processes pages 2 and 3. The second has no work. The manual correction is independent of the processing result. Reconcile verifies references and stored hashes and prints a digest per table. Keep the output private. For recovery, stop writers, save a matching database dump, storage tree and private lab identity, then verify them on a separate local cluster before resuming.
+
+## Connected lab
+
+Use isolated PostgreSQL as above on Linux. This mode needs Python 3.12, OpenSSL,
+OpenLDAP 2.6 with mdb, Java 21 and a fresh Keycloak 26.8.4 distribution.
+Keep the directory, realm, DB, storage, connector files and generated keys
+outside the checkout. Set WAMITH_PRIVATE to a new absolute private directory,
+LDAP_ROOT to the installation prefix (normally /), and KC_HOME to the disposable
+Keycloak tree. From backend, with requirements.txt installed, run
+`python -m wamith_access.fixture` once. Protect the generated local-credentials.json
+as a secret. Only synthetic users belong here. Do not enable URL logging.
+
+From WAMITH_PRIVATE run the following in separate terminals with a private umask.
+
+```sh
+"$LDAP_ROOT/usr/sbin/slapd" -f "$PWD/slapd.conf" -h ldaps://127.0.0.1:8636 -d 0
+"$KC_HOME/bin/kc.sh" start --db=dev-file --http-enabled=false --http-host=127.0.0.1 --https-port=8544 --hostname=https://localhost:8544 --https-certificate-file="$PWD/realm.crt" --https-certificate-key-file="$PWD/realm.key" --import-realm --log-level=warn
+```
+
+Confirm the roster and specifically nominate the operator employee number with
+`python -m wamith_access.core --nominate "$EMPLOYEE"` from backend. Build with
+`npm ci && npm run connected` in frontend. Set WAMITH_UI to the absolute
+dist/connected directory. Run `python -m wamith_access.serve`. Trust only the
+generated lab ca.crt in a disposable browser profile. Open https://127.0.0.1:8543/.
+Stop with Ctrl+C. The local listener exposes no preview or studio routes.
+The connector screen selects server-configured destinations. Recheck status
+before activating and synchronize after directory changes. Provider switches
+invalidate all local sessions. Logout terminates the application session,
+and the next OIDC flow explicitly requests fresh authentication.

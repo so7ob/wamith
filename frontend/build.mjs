@@ -1,8 +1,9 @@
 import { build } from 'esbuild'
 import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
+const connected = process.argv[2] === 'connected'
 const review = process.argv[2] === 'review'
-const dir = 'dist/' + (review ? 'review' : 'standard')
+const dir = 'dist/' + (connected ? 'connected' : review ? 'review' : 'standard')
 const assets = process.env.WAMITH_ASSETS
 const asset = (name) =>
   'data:' +
@@ -12,7 +13,7 @@ const asset = (name) =>
 rmSync(dir, { recursive: true, force: true })
 mkdirSync(dir, { recursive: true })
 const result = await build({
-  entryPoints: ['src/main.tsx'],
+  entryPoints: [connected ? 'src/connected.tsx' : 'src/main.tsx'],
   outfile: dir + '/app.js',
   bundle: true,
   write: false,
@@ -23,6 +24,13 @@ const result = await build({
   define: { REVIEW: String(review), 'process.env.NODE_ENV': '"production"' },
 })
 const inputs = Object.keys(result.metafile.inputs)
+if (
+  connected &&
+  inputs.some((x) =>
+    /^src\/(data|scenarios|samples|main|editor|review|notes)\./.test(x),
+  )
+)
+  throw Error('Sample code in connected application')
 if (!review && inputs.some((x) => /review|notes/i.test(x)))
   throw Error('Unexpected review dependency')
 let html =

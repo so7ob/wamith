@@ -1,0 +1,331 @@
+import { useState, useEffect } from 'react'
+import { createRoot } from 'react-dom/client'
+import {
+  Moon,
+  Sun,
+  ShieldCheck,
+  LogOut,
+  UserRound,
+  KeyRound,
+  BookOpenCheck,
+} from 'lucide-react'
+import { request, User, message, Failure } from './gateway'
+import './style.css'
+import './connected.css'
+
+function Provider({ user }: { user: User }) {
+  const [target, set] = useState('LDAP')
+  const [status, report] = useState('')
+  const [preview, show] = useState<{
+    ticket: string
+    issuer: string
+    total: number
+    active: number
+  }>()
+  const [busy, wait] = useState(false)
+  async function run(action: string) {
+    wait(true)
+    report('جارٍ التحقق…')
+    const provider = target.split('-')[0]
+    try {
+      if (action === 'check') {
+        show(undefined)
+        show(
+          await request('provider/check', {
+            provider,
+            broken: target.includes('-'),
+          }),
+        )
+        report('نجح الاتصال')
+      } else {
+        const result = await request<{ changed: boolean }>(
+          'provider/' + action,
+          action === 'sync' ? {} : { provider, ticket: preview?.ticket },
+        )
+        if (result.changed) window.location.replace('/')
+        show(undefined)
+        report('تمت المزامنة')
+      }
+    } catch (e) {
+      show(undefined)
+      report(message(e))
+    } finally {
+      wait(false)
+    }
+  }
+  return (
+    <div className="surface">
+      <h2>الدليل والمصادقة</h2>
+      <p>
+        المزوّد الساري للجهة <b dir="ltr">{user.provider}</b>
+      </p>
+      <label>
+        ملف الاتصال
+        <select
+          disabled={busy}
+          value={target}
+          onChange={(e) => {
+            set(e.target.value)
+            show(undefined)
+            report('')
+          }}
+        >
+          {['LDAP', 'Keycloak'].flatMap((x) => [
+            <option key={x}>{x}</option>,
+            <option key={x + '-off'} value={x + '-off'}>
+              {x} · معطّل للاختبار
+            </option>,
+          ])}
+        </select>
+      </label>
+      <div className="tools4">
+        <button disabled={busy} onClick={() => run('check')}>
+          فحص الاتصال والمعاينة
+        </button>
+        <button disabled={busy} onClick={() => run('sync')}>
+          مزامنة الحالة
+        </button>
+      </div>
+      <p role="status">{status}</p>
+      {preview && (
+        <section>
+          <bdi>{preview.issuer}</bdi>
+          <p>
+            {preview.active} نشط من {preview.total}. عند تغيير المزوّد تنتهي
+            الجلسات الحالية لكل الجهة.
+          </p>
+          <button
+            className="primary4"
+            disabled={busy}
+            onClick={() => run('activate')}
+          >
+            تفعيل للجهة
+          </button>
+        </section>
+      )}
+    </div>
+  )
+}
+
+function Signin({ mode }: { mode: string }) {
+  const [error, set] = useState(
+    location.hash.startsWith('#denied/')
+      ? 'تعذّر الوصول · رقم التتبع ' + location.hash.slice(8)
+      : '',
+  )
+  const [busy, wait] = useState(false)
+  return (
+    <div className="entry4">
+      <form
+        className="surface"
+        onSubmit={async (e) => {
+          e.preventDefault()
+          if (busy) return
+          wait(true)
+          set('')
+          const f = e.currentTarget
+          try {
+            if (mode === 'LDAP') {
+              const body = Object.fromEntries(new FormData(f))
+              f.reset()
+              await request('ldap', body)
+              location.replace('/')
+            } else
+              location.assign(
+                (await request<{ location: string }>('oidc', {})).location,
+              )
+          } catch (e) {
+            wait(false)
+            set(message(e))
+          }
+        }}
+      >
+        <span className="brand">وميض</span>
+        <h1>{mode === 'LDAP' ? 'تسجيل الدخول' : 'الدخول الموحّد'}</h1>
+        <p>استخدم حساب الجهة للوصول إلى مساحة العمل.</p>
+        {mode === 'LDAP' && (
+          <>
+            <label>
+              اسم الدخول
+              <input name="login" autoComplete="username" dir="ltr" required />
+            </label>
+            <label>
+              كلمة المرور
+              <input
+                name="password"
+                type="password"
+                autoComplete="current-password"
+                required
+              />
+            </label>
+          </>
+        )}
+        <button className="primary4" disabled={busy}>
+          <KeyRound size={18} />
+          {busy
+            ? 'جارٍ التحقق…'
+            : mode === 'LDAP'
+              ? 'دخول'
+              : 'المتابعة إلى الدخول الموحّد'}
+        </button>
+        {error && <p role="alert">{error}</p>}
+        <details>
+          <summary>مساعدة الدخول</summary>
+          <p>
+            تواصل مع مسؤول الدليل في جهتك واذكر رقم التتبع دون إرسال كلمة
+            المرور.
+          </p>
+        </details>
+      </form>
+      <div className="splash4">
+        <BookOpenCheck size={76} strokeWidth={1.3} />
+        <h2>مساحة عمل وميض</h2>
+        <p>القراءة والمراجعة وحفظ النسخ</p>
+      </div>
+    </div>
+  )
+}
+
+function Workspace({ user }: { user: User }) {
+  const [page, go] = useState('account')
+  const menu = [
+    ['account', 'الملف الشخصي'],
+    ...(user.role === 'admin' ? [['provider', 'الدليل والمصادقة']] : []),
+  ]
+  const [error, report] = useState('')
+  return (
+    <div className="workspace4">
+      <div className="rail4">
+        <span className="brand">وميض</span>
+        {menu.map(([k, n]) => (
+          <button
+            key={k}
+            aria-current={page === k ? 'page' : undefined}
+            onClick={() => go(k)}
+          >
+            {k === 'account' ? (
+              <UserRound size={17} />
+            ) : (
+              <ShieldCheck size={17} />
+            )}
+            {n}
+          </button>
+        ))}
+      </div>
+      <div className="bar4">
+        <b>{user.label}</b>
+        <button
+          onClick={async () => {
+            try {
+              await request('logout', {})
+              location.replace('/')
+            } catch (e) {
+              report(message(e))
+            }
+          }}
+        >
+          <LogOut size={16} />
+          خروج
+        </button>
+      </div>
+      <div className="content4">
+        {error && <p role="alert">{error}</p>}
+        {page === 'account' && (
+          <div className="surface">
+            <h1>الملف الشخصي</h1>
+            <h2>{user.label}</h2>
+            {[
+              ['معرّف وميض', user.id],
+              ['الرقم الوظيفي', user.employee],
+              ['حساب الجهة', user.login],
+              ['البريد', user.email],
+              ['الدخول', user.provider],
+              [
+                'الدور',
+                { admin: 'مسؤول', reader: 'عادي', premium: 'مميز' }[user.role],
+              ],
+            ].map(([k, v]) => (
+              <p key={k}>
+                {k} · <bdi>{v}</bdi>
+              </p>
+            ))}
+          </div>
+        )}
+        {page === 'provider' && <Provider user={user} />}
+      </div>
+    </div>
+  )
+}
+
+function Connected() {
+  const [dark, toggle] = useState(false)
+  const [mode, set] = useState('')
+  const [user, enter] = useState<User>()
+  const [error, report] = useState('')
+  useEffect(() => {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+  }, [dark])
+  useEffect(() => {
+    async function boot() {
+      try {
+        enter(await request<User>('me'))
+      } catch (e) {
+        try {
+          if (!(e instanceof Failure) || e.status !== 401) throw e
+          set((await request<{ provider: string }>('mode')).provider)
+        } catch (e) {
+          report(message(e))
+        }
+      }
+    }
+    boot()
+  }, [])
+  useEffect(() => {
+    if (!user) return
+    async function refresh() {
+      try {
+        const u = await request<User>('me')
+        if (JSON.stringify(user) !== JSON.stringify(u)) location.replace('/')
+      } catch {
+        enter(undefined)
+        location.replace('/')
+      }
+    }
+    const t = setInterval(refresh, 15000)
+    window.addEventListener('focus', refresh)
+    return () => {
+      clearInterval(t)
+      window.removeEventListener('focus', refresh)
+    }
+  }, [user])
+  return (
+    <div className="connected">
+      <button
+        className="theme4"
+        aria-label="تبديل المظهر"
+        onClick={() => toggle(!dark)}
+      >
+        {dark ? <Sun size={18} /> : <Moon size={18} />}
+      </button>
+      {user ? (
+        <Workspace user={user} />
+      ) : mode ? (
+        <Signin mode={mode} />
+      ) : (
+        <div className="surface" role="status">
+          {error || 'جارٍ الاتصال…'}
+          {error && (
+            <button onClick={() => location.reload()}>إعادة المحاولة</button>
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+window.addEventListener('pagehide', () => {
+  document.getElementById('root')?.replaceChildren()
+})
+window.addEventListener('pageshow', (e) => {
+  if (e.persisted) location.reload()
+})
+createRoot(document.getElementById('root')!).render(<Connected />)
