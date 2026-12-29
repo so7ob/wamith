@@ -26,6 +26,7 @@ def snapshot(c, store):
             "connector_preview",
         },
         "006": {"identity_review", "org_branch"},
+        "013": {"queue_policy", "task_notice"},
         "012": {"processor"},
         "011": {"task", "task_unit", "task_attempt", "task_event"},
         "007": {"model_grant", "local_delegation"},

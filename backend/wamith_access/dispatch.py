@@ -7,6 +7,7 @@ from fastapi import Request
 from pydantic import Field
 from wamith_data.storage import lock, Store
 from .directory import Change
+from . import limits
 from .providers import root
 from .core import query as q, event, sha, setting
 from .tasks import attempt, row_for, allowed, checked, log, canonical
@@ -79,6 +80,8 @@ def transition(c, row, state, reason, trace):
             k=row.id,
             n=row.attempt,
         )
+    if terminal:
+        q(c, "UPDATE task SET reserved=0 WHERE id=:k", k=row.id)
     if row.state != state:
         log(c, row, state, trace)
 
@@ -178,18 +181,6 @@ def source(c, row, unit):
     )
 
 
-def next_task(c, org, queues):
-    return q(
-        c,
-        """SELECT t.* FROM task t WHERE t.org=:o AND t.kind=ANY(:kinds)
- AND t.state IN ('waiting','running') AND EXISTS(SELECT FROM task_unit n WHERE n.task=t.id AND state='pending')
- AND NOT EXISTS(SELECT FROM task_unit n WHERE n.task=t.id AND state='leased')
- ORDER BY priority DESC,created,id LIMIT 1 FOR UPDATE SKIP LOCKED""",
-        o=org,
-        kinds=queues,
-    ).first()
-
-
 def restart_remaining(c, row, trace, action, number=None):
     remaining = (
         q(
@@ -260,6 +251,7 @@ def restart_remaining(c, row, trace, action, number=None):
     row = q(
         c, "UPDATE task SET attempt=attempt+1 WHERE id=:k RETURNING *", k=row.id
     ).one()
+    limits.reserve(c, row, remaining)
     attempt(c, row, previous)
     transition(c, row, "waiting", action, trace)
     log(c, row, action, trace)
@@ -292,13 +284,17 @@ def claim(c, name, queues, org, trace):
         c, "SELECT id FROM task_unit WHERE worker=:w AND state='leased' LIMIT 1", w=name
     ).first():
         return None
-    row = next_task(c, org, queues)
+    row = limits.choose(c, org, queues)
     if not row:
         return None
     try:
         allowed(c, row)
     except PermissionError:
         transition(c, row, "held", "permissions", trace)
+        return None
+    budget = limits.balance(c, row.org, row.owner)
+    if budget["used"] + budget["reserved"] > budget["limit"]:
+        transition(c, row, "held", "capacity", trace)
         return None
     unit = q(
         c,
@@ -417,6 +413,9 @@ def commit(c, row, unit, body, trace):
         or not validate(row, unit, body.output)
     ):
         raise ValueError("output")
+    if not limits.consume(c, row, len(raw.encode()), body.digest):
+        fail(c, row, unit, "capacity", trace)
+        return False
     artifact = Store().save(c, row.org, row.owner, "results", raw.encode())
     q(
         c,
@@ -432,6 +431,7 @@ def commit(c, row, unit, body, trace):
             u=unit.id,
             r=artifact,
         )
+    limits.warn(c, row.org, row.owner)
     log(c, row, "published", trace, unit)
     if (
         q(
@@ -442,6 +442,7 @@ def commit(c, row, unit, body, trace):
         is None
     ):
         transition(c, row, "complete", "done", trace)
+    return True
 
 
 def register(api, actor):
@@ -487,7 +488,8 @@ def register(api, actor):
         c, *args = worker(r, "commit")
         row, unit = fence(c, body, *args)
         if unit:
-            commit(c, row, unit, body, r.state.trace)
+            if not commit(c, row, unit, body, r.state.trace):
+                return {"published": False, "duplicate": False}
         return {"published": True, "duplicate": unit is None}
 
     @api.post("/work/fail")
