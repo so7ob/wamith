@@ -6,7 +6,7 @@ from pydantic import Field
 from .directory import Change
 from .core import query, event, revoke
 
-Scope = Literal["review", "finance", "technical"]
+Scope = Literal["review", "finance", "technical", "prepare", "approve", "record"]
 
 
 class Policy(Change):

@@ -57,3 +57,26 @@ def test_local_policy_and_delegation(c, users):
         )
         == 2
     )
+
+
+def test_independent_statement_delegations(c, users):
+    org, a, _, admin = users
+    core.query(c, "INSERT INTO installation(org,provider) VALUES(:o,'LDAP')", o=org)
+    core.query(
+        c,
+        "INSERT INTO membership(org,account,employee,login,email,active) VALUES(:o,:a,'1','A','a@example.test',true)",
+        o=org,
+        a=a,
+    )
+    scopes = ("finance", "prepare", "approve", "record")
+    for selected in scopes:
+        change = r.Policy(
+            role="reader", enabled=True, scopes=[selected], models=[], approval="LAB-31"
+        )
+        r.update(c, principal(c, admin), a, change, "trace")
+        for check in scopes:
+            if selected == check:
+                r.permission(c, principal(c, a), check)
+            else:
+                with pytest.raises(PermissionError):
+                    r.permission(c, principal(c, a), check)

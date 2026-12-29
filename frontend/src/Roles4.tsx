@@ -7,8 +7,11 @@ type Policies = {
   members: (User & { enabled: boolean; scopes: string[]; models: string[] })[]
 }
 const labels = [
-  ['review', 'المراجعة'],
+  ['review', 'مراجعة التصحيحات'],
   ['finance', 'المالية'],
+  ['prepare', 'إعداد الكشوف'],
+  ['approve', 'اعتماد الكشوف'],
+  ['record', 'تسجيل مرجع الصرف'],
   ['technical', 'التقنية'],
 ]
 export function Rights() {
@@ -135,6 +138,10 @@ export function Roles({ user }: { user: User }) {
             الحساب مفعّل
           </label>
           <h2>التفويضات المحلية</h2>
+          <p>
+            كل تفويض مستقل. لا يمنح تفويض المالية بقية التفويضات، ولا ينفّذ أيّ
+            منها صرفًا.
+          </p>
           <div className="tools4">
             {labels.map(([s, n]) => (
               <label key={s} className="row4">
