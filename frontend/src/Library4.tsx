@@ -8,6 +8,41 @@ type Detail = Entry & {
   jobs: { id: string; state: string }[]
   pages: { id: string; number: number }[]
 }
+type Version = { id: string; body: unknown; provenance: string }
+// Preserve the server payload for export. A null result denotes unreadable data.
+export function versionText({
+  body,
+  provenance,
+}: Omit<Version, 'id'>): string | null {
+  if (!body || typeof body !== 'object') return null
+  if (provenance !== 'legacy-selected')
+    return 'text' in body && typeof body.text === 'string' ? body.text : null
+  if (!('lines' in body && 'order' in body)) return null
+  const { lines, order } = body
+  if (
+    !Array.isArray(lines) ||
+    !Array.isArray(order) ||
+    order.length !== lines.length ||
+    new Set(order).size !== lines.length ||
+    !order.every(
+      (i) =>
+        Number.isInteger(i) &&
+        i >= 0 &&
+        i < lines.length &&
+        typeof lines[i] === 'string',
+    )
+  )
+    return null
+  return order.map((i) => lines[i]).join('\n')
+}
+function versionLabel(version: Version) {
+  const text = versionText(version)
+  return text === null
+    ? 'تعذر قراءة بيانات النسخة'
+    : text === ''
+      ? 'نسخة فارغة'
+      : text
+}
 type Sheet = {
   page: string
   number: number
@@ -17,7 +52,7 @@ type Sheet = {
     confidence: number | null
     bounds: number[]
   }[]
-  versions: { id: string; body: { text?: string }; provenance: string }[]
+  versions: Version[]
   corrections: { line: string; replacement: string }[]
 }
 type Compare = {
@@ -41,8 +76,25 @@ function Reader({
   const [status, report] = useState('')
   const [busy, wait] = useState(false)
   const [compare, view] = useState<Compare>()
+  const [compareDraft, draftMode] = useState(false)
   const [body, write] = useState('')
   const [parent, pick] = useState<string>()
+  const selected = sheet?.versions.find((v) => v.id === parent)
+  async function comparePage(draft: boolean) {
+    if (!sheet || busy) return
+    wait(true)
+    try {
+      const result = await request<Compare>(
+        prefix + '/pages/' + sheet.page + '/compare' + suffix,
+      )
+      draftMode(draft)
+      view(result)
+    } catch (e) {
+      report(message(e))
+    } finally {
+      wait(false)
+    }
+  }
   const suffix = reason ? '?reason=' + reason : ''
   const [files, related] = useState<{
     attachments: { id: string; format: string }[]
@@ -206,23 +258,40 @@ function Reader({
               <p key={i}>تصحيح محفوظ · {c.replacement}</p>
             ))}
             {user.role !== 'reader' && (
-              <button
-                onClick={() =>
-                  request<Compare>(
-                    prefix + '/pages/' + sheet.page + '/compare' + suffix,
-                  )
-                    .then(view)
-                    .catch((e) => report(message(e)))
-                }
-              >
-                مقارنة صفحة
-              </button>
+              <div className="tools4">
+                <button disabled={busy} onClick={() => comparePage(false)}>
+                  مقارنة صفحة
+                </button>
+                {doc.editable && !reason && (
+                  <button disabled={busy} onClick={() => comparePage(true)}>
+                    مقارنة المسودة
+                  </button>
+                )}
+              </div>
             )}
             {compare && (
               <div className="line4">
-                <h3>القراءة والنسخة المحددة</h3>
-                <p>{compare.reading.join(' ')}</p>
-                <p>{body}</p>
+                <h3>
+                  {compareDraft
+                    ? 'القراءة والمسودة'
+                    : 'القراءة والنسخة المحددة'}
+                </h3>
+                <p>
+                  {compare.reading.map((l) => l ?? 'القراءة مفقودة').join('\n')}
+                </p>
+                <p>
+                  {compareDraft
+                    ? body
+                    : selected
+                      ? versionLabel(selected)
+                      : 'اختر نسخة محفوظة للمقارنة'}
+                </p>
+                {selected && !compareDraft && (
+                  <small>
+                    معرّف النسخة · <bdi>{selected.id}</bdi>
+                  </small>
+                )}
+                <div>مقارنة نصية دون تشغيل النماذج</div>
                 <small>
                   النماذج المخوّلة ·{' '}
                   {compare.models.map((m) => m.name).join('، ')}
@@ -239,11 +308,12 @@ function Reader({
                 aria-pressed={v.id === parent}
                 onClick={() => {
                   pick(v.id)
-                  write(v.body.text ?? '')
+                  write(versionText(v) ?? '')
+                  draftMode(false)
                 }}
               >
                 <FileText size={16} />
-                {v.body.text ?? 'نسخة محفوظة'}
+                {versionLabel(v)}
               </button>
             ))}
             {parent && (
