@@ -25,3 +25,14 @@ export WAMITH_STORAGE="$(dirname "$WAMITH_LAB")/objects"
 ```
 
 Move the entire directory including its hidden marker when relocating, with writers stopped. Update WAMITH_STORAGE. Originals, page images, thumbnails, results, revisions, exports, models, datasets, logs, backups and quarantine have separate buckets. Titles never determine paths. Identical uploads reuse only the same owner's original. Transactions serialize on a scoped digest and publish complete files before inserting references. A failed database commit may leave an unreferenced complete file that a retry can verify and reuse.
+
+## Legacy simulation and reconciliation
+
+Provide a **private copy** with SQLite snapshots under dbs/ and book directories under books/. Preserve the source hierarchy to distinguish development, backup and fixture material. Use immutable SQLite backups with no pending WAL. Do not use live files.
+
+```sh
+python -m wamith_data.legacy "$COPY"
+python -m wamith_data.legacy "$COPY" --json
+```
+
+Read-only discovery returns a plan fingerprint. Only after reviewing it, explicitly run python -m wamith_data.transfer "$COPY" --apply "$PLAN_SHA" --organization "$LAB_ORG" against the provisioned lab. Repeating that command resumes committed items. Source changes require review. Untrusted records, including tests, are preserved only in private quarantine. Books without verified identities are administrative records. Missing originals remain exceptions. An unmeasured confidence is null. Selected revisions stay separate from the immutable first reading. No identity, score or payment is inferred.

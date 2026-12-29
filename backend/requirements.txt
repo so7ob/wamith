@@ -6,3 +6,5 @@ psycopg-binary==3.3.11
 pytest==9.2.0
 SQLAlchemy==2.1.10
 typing_extensions==4.16.0
+pillow==11.3.0
+pypdfium2==5.16.0
