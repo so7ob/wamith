@@ -1,6 +1,8 @@
 export type User = {
   id: string
   org: string
+  organization: string
+  display?: import('./Profile5').Display
   label: string
   role: 'reader' | 'premium' | 'admin'
   login: string

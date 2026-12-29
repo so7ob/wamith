@@ -9,6 +9,38 @@ from .core import query, event, revoke
 Scope = Literal["review", "finance", "technical", "prepare", "approve", "record"]
 
 
+class Display(Change):
+    dark: bool
+    font: int = Field(ge=16, le=28)
+    leading: Literal["1.4", "1.65", "1.9", "2.2"]
+    batch: Literal[4, 6, 8]
+    layout: Literal["both", "text", "original"]
+    sync: bool
+    boxes: bool
+    rail: int = Field(ge=190, le=310)
+
+
+def comparison():
+    return {
+        role: {
+            "personal": True,
+            "models": {"reader": "default", "premium": "grant", "admin": "all"}[role],
+            "compare": can_compare(role),
+            "administration": role == "admin",
+            **{scope: "role" if by_role(role) else "delegation" for scope in Scope.__args__},
+        }
+        for role in ("reader", "premium", "admin")
+    }
+
+
+def can_compare(role):
+    return role in ("premium", "admin")
+
+
+def by_role(role):
+    return role == "admin"
+
+
 class Policy(Change):
     role: Literal["reader", "premium", "admin"]
     enabled: bool
@@ -57,7 +89,7 @@ def catalog(c, u):
 
 
 def permission(c, user, scope):
-    if user.role != "admin" and scope not in grants(c, user.id)["scopes"]:
+    if not by_role(user.role) and scope not in grants(c, user.id)["scopes"]:
         raise PermissionError()
 
 
@@ -125,12 +157,21 @@ def update(c, u, target, policy, trace):
 
 
 def register(api, actor):
+    @api.post("/display")
+    def display(r: Request, body: Display):
+        """Save only the authenticated account's presentation settings."""
+        u = actor(r)
+        query(r.state.c, "UPDATE membership SET display=CAST(:value AS jsonb) WHERE org=:o AND account=:a",
+              value=body.model_dump_json(), o=u.org, a=u.id)
+        event(r.state.c, u.id, "display", u.id, r.state.trace)
+        return body
+
     @api.get("/capabilities")
     def capabilities(r: Request):
         u = actor(r)
         return dict(
             models=catalog(r.state.c, u),
-            compare=u.role in ("premium", "admin"),
+            compare=can_compare(u.role),
             scopes=grants(r.state.c, u.id)["scopes"],
         )
 
@@ -147,6 +188,7 @@ def register(api, actor):
         event(r.state.c, u.id, "policies", u.org, r.state.trace)
         return dict(
             models=catalog(r.state.c, u),
+            comparison=comparison(),
             members=[
                 dict(**row, **grants(r.state.c, row.id))
                 for row in query(

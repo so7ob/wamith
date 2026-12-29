@@ -127,7 +127,7 @@ def revoke(c, account):
 def principal(c, raw, admin=False):
     row = query(
         c,
-        """SELECT a.id,a.org,a.label,a.role,m.login,m.email,m.employee,i.provider,i.generation,(SELECT name FROM org_branch WHERE id=m.branch AND org=i.org) as branch
+        """SELECT a.id,a.org,a.label,a.role,m.login,m.email,m.employee,i.provider,i.generation,m.display,(SELECT name FROM organization WHERE id=i.org) AS organization,(SELECT name FROM org_branch WHERE id=m.branch AND org=i.org) as branch
       FROM installation i JOIN membership m ON m.org=i.org JOIN account a ON a.id=m.account
       JOIN web_session s ON s.org=a.org AND s.account=a.id
       WHERE m.enabled AND m.active AND s.expires>now() AND s.generation=i.generation

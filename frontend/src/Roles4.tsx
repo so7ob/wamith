@@ -3,6 +3,7 @@ import { request, User, message } from './gateway'
 type Model = { id: string; name: string; version: string; preferred: boolean }
 type Access = { scopes: string[]; models: Model[]; compare: boolean }
 type Policies = {
+  comparison: Record<string, Record<string, string | boolean>>
   models: Model[]
   members: (User & { enabled: boolean; scopes: string[]; models: string[] })[]
 }
@@ -96,6 +97,51 @@ export function Roles({ user, employee }: { user: User; employee: string }) {
             ))}
         </select>
       </label>
+      {data && (
+        <div className="scroll5" tabIndex={0}>
+          <table>
+            <caption>صلاحيات الدور والتفويض الفردي</caption>
+            <thead>
+              <tr>
+                <th>الوصول</th>
+                <th>عادي</th>
+                <th>مميز</th>
+                <th>مسؤول</th>
+              </tr>
+            </thead>
+            <tbody>
+              {[
+                ['personal', 'مكتبتي'],
+                ['models', 'النماذج'],
+                ['compare', 'مقارنة صفحة'],
+                ['administration', 'إدارة الجهة'],
+                ...labels,
+              ].map(([k, title]) => (
+                <tr key={k}>
+                  <th>{title}</th>
+                  {['reader', 'premium', 'admin'].map((role) => (
+                    <td key={role}>
+                      {
+                        (
+                          {
+                            true: 'متاح',
+                            false: 'غير متاح',
+                            role: 'ضمن الدور',
+                            default: 'الافتراضي',
+                            all: 'الكل',
+                            grant: 'بحسب المنح',
+                            delegation: 'بتفويض فردي',
+                          } as Record<string, string>
+                        )[String(data.comparison[role][k])]
+                      }
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
       {member && (
         <form
           key={person}

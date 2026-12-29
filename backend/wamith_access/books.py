@@ -79,8 +79,8 @@ class Library:
         ).all()
         versions = query(
             self.c,
-            """SELECT id,parent,provenance,body FROM revision
-          WHERE page=:p AND document=:d ORDER BY id""",
+            """SELECT id,parent,provenance,body,saved_at FROM revision
+          WHERE page=:p AND document=:d ORDER BY saved_at NULLS FIRST,id""",
             p=page,
             d=key,
         ).all()

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { User, request, message } from './gateway'
 type Branch = { id: string; name: string; code: string; active: boolean }
-export type Member = User & { enabled: boolean; active: boolean }
+export type Member = User & { enabled: boolean; active: boolean; files: number }
 type Info = {
   active: boolean
   name: string
@@ -14,7 +14,7 @@ type Candidate = {
   changed: boolean
   fingerprint: string
 }
-type Filters = { term: string; role: string }
+type Filters = { term: string; role: string; top?: number }
 export function Directory({
   page,
   user,
@@ -28,6 +28,17 @@ export function Directory({
   filter: (filters: Filters) => void
   change: (key: string, id?: string) => void
 }) {
+  const [state, limit] = useState('')
+  function statusChange(branch: Branch | null, active: boolean) {
+    if (
+      window.confirm(
+        (active ? 'تفعيل ' : 'إيقاف ') +
+          (branch?.name || data?.name) +
+          ' في الدليل فقط؟ لن يتغير وصول الموظفين أو جلساتهم أو ملفاتهم أو مهامهم.',
+      )
+    )
+      run('directory/state', { branch: branch?.id ?? null, active })
+  }
   const [data, set] = useState<Info>()
   const [status, report] = useState('')
   const [busy, wait] = useState(false)
@@ -71,6 +82,10 @@ export function Directory({
       .querySelector<HTMLInputElement>('.branch4 input[name=name]')
       ?.focus()
   }
+  useEffect(() => {
+    if (page === 'users' && data && filters.top)
+      document.querySelector('.content4')?.scrollTo(0, filters.top)
+  }, [!!data])
   const member = data?.members.find((m) => m.id === person)
   async function run(path = '', values?: object) {
     wait(true)
@@ -121,14 +136,21 @@ export function Directory({
             </label>
             <button disabled={busy}>تعديل الجهة</button>
           </form>
-          <p>حالة الجهة في الدليل · {data.active ? 'نشطة' : 'موقوفة'}</p>
+          <div className="counts5">
+            <span>الفروع · {data.branches.length}</span>
+            <span>النشطة · {data.branches.filter((b) => b.active).length}</span>
+            <span>
+              الموقوفة · {data.branches.filter((b) => !b.active).length}
+            </span>
+          </div>
+          <p className="tag5">
+            حالة الجهة في الدليل · {data.active ? 'نشطة' : 'موقوفة'}
+          </p>
           <button
             disabled={
               busy || (data.active && data.branches.some((x) => x.active))
             }
-            onClick={() =>
-              run('directory/state', { branch: null, active: !data.active })
-            }
+            onClick={() => statusChange(null, !data.active)}
           >
             {data.active ? 'إيقاف الجهة' : 'تفعيل الجهة'}
           </button>
@@ -178,16 +200,29 @@ export function Directory({
             <button type="button" disabled={busy} onClick={resetForm}>
               إلغاء
             </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={(e) => {
+                for (const input of e.currentTarget.form!.querySelectorAll(
+                  'input',
+                ))
+                  input.value = ''
+              }}
+            >
+              مسح الحقول
+            </button>
           </form>
           {data.branches.map((b) => (
             <p key={b.id}>
               <button onClick={() => select(b)}>تعديل {b.name}</button> ·{' '}
-              {b.code} · حالة الفرع · {b.active ? 'نشط' : 'موقوف'}{' '}
+              {b.code} ·{' '}
+              <span className="tag5">
+                حالة الفرع · {b.active ? 'نشط' : 'موقوف'}
+              </span>{' '}
               <button
                 disabled={busy || (!b.active && !data.active)}
-                onClick={() =>
-                  run('directory/state', { branch: b.id, active: !b.active })
-                }
+                onClick={() => statusChange(b, !b.active)}
               >
                 {(b.active ? 'إيقاف ' : 'تفعيل ') + b.name}
               </button>
@@ -285,37 +320,50 @@ export function Directory({
           {warning && <p role="alert">{warning}</p>}
           {summary && (
             <>
-              <div className="tools4">
+              <div className="counts5">
+                <button aria-pressed={!state} onClick={() => limit('')}>
+                  الكل · {summary.members.length}
+                </button>
                 {Object.entries(labels).map(([key, label]) => (
-                  <p key={key}>
+                  <button
+                    key={key}
+                    aria-pressed={state === key}
+                    onClick={() => {
+                      limit(state === key ? '' : key)
+                      choose('')
+                      show(undefined)
+                    }}
+                  >
                     <strong>{label}</strong> ·{' '}
                     {summary.members.filter((x) => x.state === key).length}
-                  </p>
+                  </button>
                 ))}
               </div>
-              {summary.members.map((row) => (
-                <article className="person4" key={row.id}>
-                  <span>
-                    {row.employee} ·{' '}
-                    {data.members.find((m) => m.id === row.id)?.label}
-                  </span>
-                  <b>{labels[row.state]}</b>
-                  {row.id === user.id ? (
-                    <span>حسابي</span>
-                  ) : (
-                    <button
-                      disabled={busy}
-                      onClick={() => {
-                        choose(row.id)
-                        show(undefined)
-                        document.querySelector('.content4')?.scrollTo(0, 0)
-                      }}
-                    >
-                      عرض الارتباط {row.employee}
-                    </button>
-                  )}
-                </article>
-              ))}
+              {summary.members
+                .filter((r) => !state || r.state === state)
+                .map((row) => (
+                  <article className="person4" key={row.id}>
+                    <span>
+                      {row.employee} ·{' '}
+                      {data.members.find((m) => m.id === row.id)?.label}
+                    </span>
+                    <b>{labels[row.state]}</b>
+                    {row.id === user.id ? (
+                      <span>حسابي</span>
+                    ) : (
+                      <button
+                        disabled={busy}
+                        onClick={() => {
+                          choose(row.id)
+                          show(undefined)
+                          document.querySelector('.content4')?.scrollTo(0, 0)
+                        }}
+                      >
+                        عرض الارتباط {row.employee}
+                      </button>
+                    )}
+                  </article>
+                ))}
             </>
           )}
         </>
@@ -361,61 +409,84 @@ export function Directory({
               <option value="admin">مسؤول النظام</option>
             </select>
           </div>
-          {data.members
-            .filter(
-              (m) =>
-                (!role || m.role === role) &&
-                [m.label, m.login, m.employee]
-                  .join(' ')
-                  .toLowerCase()
-                  .includes(term.trim().toLowerCase()),
-            )
-            .map((m) => (
-              <article key={m.id} className="person4">
-                <div>
-                  <b>
-                    {m.label} · {m.employee}
-                  </b>
-                  <p>
-                    {m.login} · {m.active && m.enabled ? 'نشط' : 'موقوف'}
-                  </p>
-                </div>
-                <label>
-                  الفرع
-                  <select
-                    disabled={busy}
-                    value={m.branch || ''}
-                    onChange={(e) =>
-                      run('members/' + m.id + '/branch', {
-                        branch: e.target.value,
-                      })
-                    }
-                  >
-                    <option disabled value="">
-                      اختر الفرع
-                    </option>
-                    {data.branches.map((b) => (
-                      <option key={b.id} value={b.id}>
-                        {b.name}
+          <div className="members5">
+            <div className="columns5">
+              <span>الموظف والحالة</span>
+              <span>الفرع</span>
+              <span>الدور</span>
+              <span>الملفات</span>
+              <span>الإجراء</span>
+            </div>
+            {data.members
+              .filter(
+                (m) =>
+                  (!role || m.role === role) &&
+                  [m.label, m.login, m.employee]
+                    .join(' ')
+                    .toLowerCase()
+                    .includes(term.trim().toLowerCase()),
+              )
+              .map((m) => (
+                <article key={m.id} className="person4">
+                  <div>
+                    <b>
+                      {m.label} · {m.employee}
+                    </b>
+                    <p>
+                      {m.login} ·{' '}
+                      <span className="tag5">
+                        {m.active && m.enabled ? 'نشط' : 'موقوف'}
+                      </span>
+                    </p>
+                  </div>
+                  <label>
+                    الفرع
+                    <select
+                      disabled={busy}
+                      value={m.branch || ''}
+                      onChange={(e) =>
+                        run('members/' + m.id + '/branch', {
+                          branch: e.target.value,
+                        })
+                      }
+                    >
+                      <option disabled value="">
+                        اختر الفرع
                       </option>
-                    ))}
-                  </select>
-                </label>
-                <span>
-                  {{ reader: 'عادي', premium: 'مميز', admin: 'مسؤول' }[m.role]}
-                </span>
-                {m.id !== user.id ? (
-                  <button
-                    aria-label={'صلاحيات ' + m.employee}
-                    onClick={() => change('roles', m.id)}
-                  >
-                    الصلاحيات
-                  </button>
-                ) : (
-                  <span>حسابي</span>
-                )}
-              </article>
-            ))}
+                      {data.branches.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <span>
+                    {
+                      { reader: 'عادي', premium: 'مميز', admin: 'مسؤول' }[
+                        m.role
+                      ]
+                    }
+                  </span>
+                  <span data-count={m.files}>{m.files} ملف</span>
+                  {m.id !== user.id ? (
+                    <button
+                      aria-label={'صلاحيات ' + m.employee}
+                      onClick={() => {
+                        filter({
+                          ...filters,
+                          top: document.querySelector('.content4')?.scrollTop,
+                        })
+                        change('roles', m.id)
+                      }}
+                    >
+                      الصلاحيات
+                    </button>
+                  ) : (
+                    <span>حسابي</span>
+                  )}
+                </article>
+              ))}
+          </div>
         </>
       )}
     </section>
