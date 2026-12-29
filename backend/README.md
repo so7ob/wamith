@@ -146,3 +146,13 @@ migration and compares R03 business rows and object references. Audit,
 directory and session tables need separate evaluation. Snapshot restoration
 must use the matching database and storage identity. Rehearse rollback on a
 copy of R03 before enrollment. Do not drop populated identity or audit tables.
+
+### Application and processing hosts
+
+Install the locked backend dependencies on the isolated application host, set its private lab, storage, UI and authentication directories as above, apply migrations with `python -m wamith_data.database` and launch `python -m wamith_access.serve`. Keep its HTTPS boundary on loopback. The application owns the database and content store.
+
+For each processing slot provision an independent random service credential through a private channel. In the application private directory, workers.json maps each slot name to an object with the lowercase SHA-256 digest of the trimmed credential in `digest` and a `queues` array drawn from read, export, integration and training. Set mode 0600. Do not reuse browser credentials. Revoke by removing the entry.
+
+On the processing host, copy only the wamith_worker package, install the Wamith engine in a separate environment and mount the verified OCR resources read-only through WAMITH_MODELS. Provide a private absolute slot directory (0700) containing the application ca.crt and a 0600 file named SLOT.auth for the provisioned name. Use a host-key-verified, loopback-only application tunnel such as `ssh -NT -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -L 127.0.0.1:8543:127.0.0.1:8543 APPLICATION` with a restricted forwarding identity. Keep TLS hostname verification enabled. No database, directory provider or filesystem share is needed on this host.
+
+Run `python -m wamith_worker --name SLOT --home SLOT_DIRECTORY` from the parent of the package. Each slot is single-flight. Set a bounded compute timeout with --timeout in seconds. Use a separate slot for training. The training adapter exercises checkpointed linear calibration on synthetic examples. It does not train OCR weights. Integration generates a local versioned result without contacting an external consumer. Stop the worker process group before stopping the tunnel. Keep prior database and object snapshots together for rollback.
