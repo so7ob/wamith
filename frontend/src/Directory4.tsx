@@ -468,22 +468,36 @@ export function Directory({
                     }
                   </span>
                   <span data-count={m.files}>{m.files} ملف</span>
-                  {m.id !== user.id ? (
+                  <div className="tools4">
                     <button
-                      aria-label={'صلاحيات ' + m.employee}
+                      aria-label={'حصة ' + m.employee}
                       onClick={() => {
                         filter({
                           ...filters,
                           top: document.querySelector('.content4')?.scrollTop,
                         })
-                        change('roles', m.id)
+                        change('limits', m.id)
                       }}
                     >
-                      الصلاحيات
+                      الحصة
                     </button>
-                  ) : (
-                    <span>حسابي</span>
-                  )}
+                    {m.id !== user.id ? (
+                      <button
+                        aria-label={'صلاحيات ' + m.employee}
+                        onClick={() => {
+                          filter({
+                            ...filters,
+                            top: document.querySelector('.content4')?.scrollTop,
+                          })
+                          change('roles', m.id)
+                        }}
+                      >
+                        الصلاحيات
+                      </button>
+                    ) : (
+                      <span>حسابي</span>
+                    )}
+                  </div>
                 </article>
               ))}
           </div>
