@@ -9,7 +9,7 @@ from wamith_data.storage import lock, Store
 from .directory import Change
 from .providers import root
 from .core import query as q, event, sha, setting
-from .tasks import row_for, allowed, checked, log, canonical
+from .tasks import attempt, row_for, allowed, checked, log, canonical
 
 
 class Lease(Change):
@@ -190,8 +190,108 @@ def next_task(c, org, queues):
     ).first()
 
 
+def restart_remaining(c, row, trace, action, number=None):
+    remaining = (
+        q(
+            c,
+            "SELECT count(*) AS n FROM task_unit WHERE task=:k AND state<>'complete'",
+            k=row.id,
+        )
+        .one()
+        .n
+    )
+    if not remaining:
+        return 0
+    if row.state in ("cancelled", "failed") and action != "retry":
+        raise ValueError("explicit retry required")
+    if action == "retry" and row.state not in (
+        "partial",
+        "cancelled",
+        "failed",
+        "held",
+        "waiting",
+        "running",
+    ):
+        raise ValueError("state")
+    if (
+        number is not None
+        and not q(
+            c,
+            "SELECT id FROM task_unit WHERE task=:k AND number=:n AND state='failed'",
+            k=row.id,
+            n=number,
+        ).first()
+    ):
+        raise ValueError("failed page required")
+    if row.state in ("waiting", "running"):
+        # A healthy running lease belongs to its current generation.
+        if (
+            q(
+                c,
+                "SELECT id FROM task_unit WHERE task=:k AND state='leased' AND lease_until>clock_timestamp()",
+                k=row.id,
+            ).first()
+            or row.state == "waiting"
+        ):
+            return remaining
+        transition(c, row, "partial", action, trace)
+    previous = (
+        q(
+            c,
+            "SELECT id FROM task_attempt WHERE task=:k AND ordinal=:n",
+            k=row.id,
+            n=row.attempt,
+        )
+        .one()
+        .id
+    )
+    q(
+        c,
+        """UPDATE task_unit SET state='pending',worker=NULL,error=NULL,lease_until=NULL,heartbeat=NULL
+      WHERE task=:k AND state<>'complete'""",
+        k=row.id,
+    )
+    if row.legacy:
+        q(
+            c,
+            "UPDATE job_page SET state='pending' WHERE job=:k AND state<>'complete'",
+            k=row.id,
+        )
+    row = q(
+        c, "UPDATE task SET attempt=attempt+1 WHERE id=:k RETURNING *", k=row.id
+    ).one()
+    attempt(c, row, previous)
+    transition(c, row, "waiting", action, trace)
+    log(c, row, action, trace)
+    return remaining
+
+
+def recover(c, org, trace):
+    expired = q(
+        c,
+        """SELECT t.* FROM task t JOIN task_unit n ON n.task=t.id WHERE t.org=:o AND t.state='running' AND n.state='leased'
+    AND n.lease_until<=clock_timestamp() ORDER BY t.id LIMIT 32 FOR UPDATE OF t SKIP LOCKED""",
+        o=org,
+    ).all()
+    for row in expired:
+        # Re-read after locking, in case a concurrent heartbeat already won.
+        lease = q(
+            c,
+            "SELECT * FROM task_unit WHERE task=:k AND state='leased' AND lease_until<=clock_timestamp()",
+            k=row.id,
+        ).first()
+        if lease:
+            log(c, row, "expired", trace, lease)
+            restart_remaining(c, row, trace, "recovery")
+
+
 def claim(c, name, queues, org, trace):
     lock(c, "schedule/" + org)
+    recover(c, org, trace)
+    if q(
+        c, "SELECT id FROM task_unit WHERE worker=:w AND state='leased' LIMIT 1", w=name
+    ).first():
+        return None
     row = next_task(c, org, queues)
     if not row:
         return None
@@ -405,3 +505,21 @@ def register(api, actor):
         row = checked(c, u, str(key), write=True)
         event(c, u.id, "task.cancel", row.id, r.state.trace)
         return {"state": stop(c, row, r.state.trace)}
+
+    def again(r, key, action, number=None):
+        c = r.state.c
+        user = actor(r)
+        row = checked(c, user, str(key), write=True)
+        event(c, user.id, "task." + action, row.id, r.state.trace)
+        n = restart_remaining(c, row, r.state.trace, action, number)
+        return dict(id=row.id, remaining=n, attempt=row_for(c, row.id).attempt)
+
+    @api.post("/tasks/{key}/resume")
+    def resume(r: Request, key: UUID):
+        """Resume missing work on the pinned document only. Complete jobs are a no-op."""
+        return again(r, key, "resume")
+
+    @api.post("/tasks/{key}/retry")
+    def retry(r: Request, key: UUID, number: int | None = None):
+        """Explicit retry. A supplied page must be the failed page of this attempt."""
+        return again(r, key, "retry", number)
