@@ -176,7 +176,6 @@ def scan(root):
         else:
             source = digest(b.original.read_bytes())
             counts["opened"] += 1
-            books[b.path.name] = h
             status = "unknown_owner"
             reason = "no verified identity"
             for n in range(1, b.count + 1):
@@ -193,6 +192,8 @@ def scan(root):
                         reason = "original hash mismatch"
                     else:
                         counts["verified_pdf"] += 1
+            if status == "unknown_owner":
+                books[b.path.name] = h
         record("books", b.path.name, h, status, reason, pages=b.count)
     for scope, path in databases(root / "dbs"):
         counts["sqlite"] += 1
@@ -206,9 +207,13 @@ def scan(root):
                 tables=dict(Counter(k for k, v in raw)),
             )
         )
-        links = {v["id"]: v["book_id"] for k, v in raw if k == "request_books"}
+        links = {}
+        for group, entry in raw:
+            if group == "request_books":
+                links.setdefault(entry["id"], set()).add(entry["book_id"])
         for table, row in raw:
             h = code(row)
+            target = None
             status = "unknown_owner"
             reason = "no verified owner"
             if scope == "fixture":
@@ -221,7 +226,11 @@ def scan(root):
                 status = "archived"
                 reason = "backup only"
             elif table == "requests":
-                status, target = api_link(links.get(row["id"]), [], books)
+                references = links.get(row["id"], set())
+                if len(references) > 1:
+                    status = "ambiguous"
+                else:
+                    status, target = api_link(next(iter(references), None), [], books)
                 reason = "trusted reference" if target else "no trusted book link"
             if scope != "fixture":
                 seen.add(h)
@@ -241,6 +250,7 @@ def scan(root):
                 reason,
                 scope=scope,
                 db=code(key),
+                **({"book_key": code(["books", target])} if target else {}),
             )
     summary = dict(counts)
     summary["items"] = len(rows)

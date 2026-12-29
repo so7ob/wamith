@@ -187,12 +187,19 @@ def apply(root, expected, org, *, interrupt_after=None):
                 mapping = c.execute(
                     sa.select(t.match).where(t.match.c.source == source.id)
                 ).one()
+                verified = set()
                 for a in c.execute(
                     sa.select(t.artifact).where(
                         t.artifact.c.id.in_(mapping.evidence["artifacts"])
                     )
                 ):
                     store.read(a)
+                    verified.add(a.id)
+                if (
+                    verified != set(mapping.evidence["artifacts"])
+                    or mapping.classification != row["status"]
+                ):
+                    raise ValueError("existing mapping needs reconciliation")
                 processed.append((key, source.id, mapping.document, "retained"))
                 continue
             source = put(
@@ -239,7 +246,24 @@ def apply(root, expected, org, *, interrupt_after=None):
                 archive = {}
                 files.add(store.save(c, org, None, "quarantine", encode(raw[key])))
                 if row["group"] == "requests" and row["scope"] == "development":
-                    put(c, t.request, org=org, source=source, status=row["status"])
+                    if "book_key" in row:
+                        target = c.execute(
+                            sa.select(t.document.c.id)
+                            .join(t.source, t.document.c.source == src.id)
+                            .where(
+                                src.org == org,
+                                src.origin == "books",
+                                src.source_key == row["book_key"],
+                            )
+                        ).scalar_one()
+                    put(
+                        c,
+                        t.request,
+                        org=org,
+                        source=source,
+                        document=target,
+                        status=row["status"],
+                    )
             put(
                 c,
                 t.match,
