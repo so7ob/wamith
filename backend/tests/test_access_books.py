@@ -118,3 +118,29 @@ def test_audit_failure_denies_delivery(c, users, monkeypatch):
     monkeypatch.setattr("wamith_access.books.event", failed)
     with pytest.raises(RuntimeError):
         a.page(doc, page)
+
+
+def test_inactive_fixture_retains_history_without_acting(c, users, tmp_path):
+    from wamith_access.samples import books, models
+    from wamith_data.storage import initialize
+    from wamith_data.library import library
+    from wamith_data.recovery import results
+
+    org, a, _, admin = users
+    store = initialize(tmp_path / "fixtures")
+    query(
+        c,
+        "INSERT INTO membership(org,account,employee,login,email,active) VALUES(:o,:a,'1','A','a@example.test',false)",
+        o=org,
+        a=a,
+    )
+    model = models(c, store, org)[0]
+    books(c, store, org, model)
+    books(c, store, org, model)
+    with pytest.raises(PermissionError):
+        library(c, a)
+    job = query(c, "SELECT id FROM job WHERE org=:o", o=org).one().id
+    with pytest.raises(PermissionError):
+        results(c, store, a, job)
+    assert results(c, store, admin, job, "support") == {1: "نتيجة 1".encode()}
+    assert not query(c, "SELECT id FROM attempt WHERE org=:o", o=org).all()
