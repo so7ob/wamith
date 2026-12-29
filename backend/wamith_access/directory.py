@@ -59,7 +59,9 @@ def institution(c, u):
         ).all(),
         "members": query(
             c,
-            """SELECT a.id,a.label,a.role,m.login,m.employee,m.email,m.branch,m.enabled,m.active
+            """SELECT a.id,a.label,a.role,m.login,m.employee,m.email,m.branch,m.enabled,m.active,
+          (SELECT count(*) FROM document d WHERE d.org=m.org AND d.owner=a.id AND NOT d.deleted
+          AND NOT EXISTS(SELECT FROM reconciliation x WHERE x.source=d.source AND x.evidence ? 'page_hold')) AS files
           FROM membership m JOIN account a ON a.id=m.account WHERE m.org=:org ORDER BY m.employee""",
             org=u.org,
         ).all(),
@@ -215,7 +217,7 @@ def reconcile(c, u, account, body, trace):
     issuer = p.ISSUERS[provider]
     target = query(
         c,
-        """SELECT i.id,coalesce(i.subject,'') AS subject,m.employee FROM membership m
+        """SELECT i.id,coalesce(i.subject,'') AS subject,m.employee,m.active,m.enabled FROM membership m
         LEFT JOIN identity i ON m.account=i.account AND m.org=i.org
         AND i.provider=:p AND i.issuer=:iss
         WHERE m.org=:org AND m.account=:a FOR UPDATE OF m""",
@@ -224,7 +226,7 @@ def reconcile(c, u, account, body, trace):
         p=provider,
         iss=issuer,
     ).one_or_none()
-    if not target or target.employee != body.employee or account == u.id:
+    if not target or not target.active or not target.enabled or target.employee != body.employee or account == u.id:
         raise PermissionError()
     person, ldap, kc = verified(body.employee, provider)
     row = ldap if provider == "LDAP" else kc

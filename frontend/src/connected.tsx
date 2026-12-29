@@ -1,3 +1,4 @@
+import { Profile, defaults, useEdges, Display } from './Profile5'
 import { Audit } from './Audit4'
 import { Library, type Guard } from './Library4'
 import { Rights, Roles } from './Roles4'
@@ -120,6 +121,10 @@ function Provider({ user, review }: { user: User; review: () => void }) {
           <h3>
             إعدادات الاتصال · {settings[mode].configured ? 'مهيأ' : 'غير مهيأ'}
           </h3>
+          <p className="protected5">
+            مصدر القيم ملف الاتصال المحمي في الخادم. يديره مسؤول التهيئة خارج
+            المتصفح. اختر الملف ثم افحصه قبل التفعيل. التحقق الأمني إلزامي.
+          </p>
           <dl className="settings4">
             {(mode === 'LDAP'
               ? [
@@ -305,7 +310,16 @@ const menu: [string, string, LucideIcon][] = [
   ['users', 'المستخدمون والجهات', UsersRound],
   ['audit', 'التقارير والتدقيق', ChartNoAxesCombined],
 ]
-function Workspace({ user }: { user: User }) {
+function Workspace({
+  user,
+  dark,
+  apply,
+}: {
+  user: User
+  dark: boolean
+  apply: (x: Display) => void
+}) {
+  const display = user.display || defaults
   const guard: Guard = useRef()
   function navigate(next: () => void) {
     if (guard.current) guard.current(next)
@@ -314,7 +328,12 @@ function Workspace({ user }: { user: User }) {
   const [page, go] = useState(
     location.hash.startsWith('#book/') ? 'books' : 'account',
   )
-  const [filters, filter] = useState({ term: '', role: '' })
+  useEdges(page)
+  const [filters, filter] = useState<{
+    term: string
+    role: string
+    top?: number
+  }>({ term: '', role: '' })
   const [employee, select] = useState('')
   const admin = user.role === 'admin'
   const inPeople = admin && sections.some(([k]) => k === page)
@@ -335,7 +354,16 @@ function Workspace({ user }: { user: User }) {
   }, [page])
   const [error, report] = useState('')
   return (
-    <div className="workspace4">
+    <div
+      className="workspace4"
+      style={
+        {
+          '--rail5': display.rail + 'px',
+          '--font5': display.font + 'px',
+          '--leading5': display.leading,
+        } as React.CSSProperties
+      }
+    >
       <nav className="rail4" aria-label="أقسام وميض">
         <span className="brand">وميض</span>
         {menu
@@ -400,26 +428,7 @@ function Workspace({ user }: { user: User }) {
         )}
         {error && <p role="alert">{error}</p>}
         {page === 'account' && (
-          <div className="surface">
-            <h1>الملف الشخصي</h1>
-            <h2>{user.label}</h2>
-            {[
-              ['معرّف وميض', user.id],
-              ['الرقم الوظيفي', user.employee],
-              ['الفرع', user.branch || 'غير مسند'],
-              ['حساب الجهة', user.login],
-              ['البريد', user.email],
-              ['الدخول', user.provider],
-              [
-                'الدور',
-                { admin: 'مسؤول', reader: 'عادي', premium: 'مميز' }[user.role],
-              ],
-            ].map(([k, v]) => (
-              <p key={k}>
-                {k} · <bdi>{v}</bdi>
-              </p>
-            ))}
-          </div>
+          <Profile user={user} dark={dark} apply={apply} />
         )}
         {['users', 'entities', 'links'].includes(page) && (
           <Directory
@@ -460,7 +469,9 @@ function Connected() {
   useEffect(() => {
     async function boot() {
       try {
-        enter(await request<User>('me'))
+        const current = await request<User>('me')
+        toggle(current.display?.dark || false)
+        enter(current)
       } catch (e) {
         try {
           if (!(e instanceof Failure) || e.status !== 401) throw e
@@ -511,7 +522,14 @@ function Connected() {
         {dark ? <Sun size={18} /> : <Moon size={18} />}
       </button>
       {user ? (
-        <Workspace user={user} />
+        <Workspace
+          user={user}
+          dark={dark}
+          apply={(display) => {
+            enter({ ...user, display })
+            toggle(display.dark)
+          }}
+        />
       ) : mode ? (
         <Signin mode={mode} />
       ) : (

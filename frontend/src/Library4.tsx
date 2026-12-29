@@ -14,7 +14,12 @@ type Detail = Entry & {
   jobs: { id: string; state: string }[]
   pages: { id: string; number: number }[]
 }
-type Version = { id: string; body: unknown; provenance: string }
+type Version = {
+  saved_at?: string | null
+  id: string
+  body: unknown
+  provenance: string
+}
 // Preserve the server payload for export. A null result denotes unreadable data.
 export function versionText({
   body,
@@ -409,23 +414,31 @@ function Reader({
           </section>
           <section className="surface">
             <h2>النسخ المحفوظة ({sheet.versions.length})</h2>
-            {sheet.versions.map((v) => (
-              <button
-                className="version4"
-                disabled={busy}
-                key={v.id}
-                aria-pressed={v.id === parent}
-                onClick={() =>
-                  navigate(() => {
-                    pick(v.id)
-                    write(versionText(v) ?? '')
-                    draftMode(false)
-                  })
-                }
-              >
-                <FileText size={16} />
-                {versionLabel(v)}
-              </button>
+            {sheet.versions.map((v, i) => (
+              <div key={v.id}>
+                <small>
+                  نسخة {i + 1} ·{' '}
+                  {v.saved_at
+                    ? new Date(v.saved_at).toLocaleString('ar')
+                    : 'وقت الحفظ غير متاح'}
+                </small>
+                <button
+                  className="version4"
+                  disabled={busy}
+                  key={v.id}
+                  aria-pressed={v.id === parent}
+                  onClick={() =>
+                    navigate(() => {
+                      pick(v.id)
+                      write(versionText(v) ?? '')
+                      draftMode(false)
+                    })
+                  }
+                >
+                  <FileText size={16} />
+                  {versionLabel(v)}
+                </button>
+              </div>
             ))}
             {parent && (
               <a
