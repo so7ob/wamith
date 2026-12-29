@@ -21,7 +21,34 @@ export function Directory({ page, user }: { page: string; user: User }) {
   const [reset, clear] = useState(0)
   const [edit, select] = useState<Branch>()
   const [person, choose] = useState('')
-  const [provider, source] = useState('LDAP')
+  const [provider, source] = useState(user.provider)
+  const labels = {
+    linked: 'تطابق تام',
+    review: 'تحتاج مراجعة',
+    unlinked: 'غير مرتبط',
+  }
+  const [summary, summarize] = useState<{
+    members: { id: string; employee: string; state: keyof typeof labels }[]
+  }>()
+  const [warning, warn] = useState('')
+  useEffect(() => {
+    if (page !== 'links') return
+    let active = true
+    summarize(undefined)
+    warn('')
+    request<NonNullable<typeof summary>>(
+      'directory/summary?provider=' + provider,
+    )
+      .then((rows) => {
+        if (active) summarize(rows)
+      })
+      .catch((e) => {
+        if (active) warn(message(e))
+      })
+    return () => {
+      active = false
+    }
+  }, [provider, page, data])
   const [match, show] = useState<Candidate>()
   const [term, filter] = useState('')
   function resetForm() {
@@ -158,12 +185,13 @@ export function Directory({ page, user }: { page: string; user: User }) {
         <>
           <h1>مطابقة الهويات</h1>
           <p>
-            تُفحص الهوية في السجل المؤسسي والمزوّدين معًا. تتطلب الموافقة مرجع قرار
-            وتنهي جلسات الموظف.
+            تُفحص الهوية في السجل المؤسسي والمزوّد المختار دون ربط تلقائي. تتطلب
+            الموافقة مرجع قرار وتنهي جلسات الموظف.
           </p>
           <label>
             الموظف
             <select
+              disabled={busy}
               value={person}
               onChange={(e) => {
                 choose(e.target.value)
@@ -183,6 +211,7 @@ export function Directory({ page, user }: { page: string; user: User }) {
           <label>
             المزوّد
             <select
+              disabled={busy}
               value={provider}
               onChange={(e) => {
                 source(e.target.value)
@@ -193,6 +222,17 @@ export function Directory({ page, user }: { page: string; user: User }) {
               <option>Keycloak</option>
             </select>
           </label>
+          {member && (
+            <button
+              disabled={busy}
+              onClick={() => {
+                choose('')
+                show(undefined)
+              }}
+            >
+              إغلاق الارتباط
+            </button>
+          )}
           {member && (
             <button
               disabled={busy}
@@ -228,6 +268,42 @@ export function Directory({ page, user }: { page: string; user: User }) {
               </label>
               <button disabled={busy}>توثيق الموافقة والربط</button>
             </form>
+          )}
+          {warning && <p role="alert">{warning}</p>}
+          {summary && (
+            <>
+              <div className="tools4">
+                {Object.entries(labels).map(([key, label]) => (
+                  <p key={key}>
+                    <strong>{label}</strong> ·{' '}
+                    {summary.members.filter((x) => x.state === key).length}
+                  </p>
+                ))}
+              </div>
+              {summary.members.map((row) => (
+                <article className="person4" key={row.id}>
+                  <span>
+                    {row.employee} ·{' '}
+                    {data.members.find((m) => m.id === row.id)?.label}
+                  </span>
+                  <b>{labels[row.state]}</b>
+                  {row.id === user.id ? (
+                    <span>حسابي</span>
+                  ) : (
+                    <button
+                      disabled={busy}
+                      onClick={() => {
+                        choose(row.id)
+                        show(undefined)
+                        document.querySelector('.content4')?.scrollTo(0, 0)
+                      }}
+                    >
+                      عرض الارتباط {row.employee}
+                    </button>
+                  )}
+                </article>
+              ))}
+            </>
           )}
         </>
       ) : (

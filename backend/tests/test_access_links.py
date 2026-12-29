@@ -145,3 +145,46 @@ def test_directory_status_does_not_remove_memberships(c, users):
     state(None, True)
     state(branch, True)
     assert original == d.institution(c, u)
+
+
+def test_preview_only_exposes_allowlisted_settings_and_verified_subjects(
+    c, users, monkeypatch, tmp_path
+):
+    import json
+    from wamith_access import providers as p
+
+    org, _, _, admin = users
+    u = Row(org=org, id=admin)
+    core.query(c, "INSERT INTO installation(org,provider) VALUES(:o,'LDAP')", o=org)
+    ldap = dict(
+        login="x",
+        label="Same",
+        employee="A",
+        enabled=True,
+        subject="id1",
+        email="a@test",
+    )
+    roster = [dict(employee="A", sub="one"), dict(employee="B", sub="two")]
+    other = {**ldap, "employee": "B", "subject": "id2"}
+    core.enroll(c, org, roster[0], ldap, dict(subject="one"))
+    core.enroll(c, org, roster[1], other, None)
+    (tmp_path / "roster.json").write_text(json.dumps(roster))
+    monkeypatch.setattr(p, "root", lambda: tmp_path)
+    monkeypatch.setattr(
+        p, "config", lambda: dict(client="hidden", base="dc=sample", extra="hidden")
+    )
+    monkeypatch.setattr(
+        p,
+        "people",
+        lambda name: (
+            [ldap, {**other, "subject": "id1"}]
+            if name == "LDAP"
+            else [dict(subject="one", enabled=True), dict(subject="two", enabled=True)]
+        ),
+    )
+    settings = d.public_settings()
+    assert "hidden" not in str(settings) and "entryUUID" in str(settings)
+    summary = d.summary(c, u, "Keycloak")
+    assert [r["state"] for r in summary["members"]] == ["linked", "unlinked"]
+    assert "id1" not in str(summary) and "id2" not in str(summary)
+    assert d.summary(c, u, "LDAP")["members"][1]["state"] == "review"

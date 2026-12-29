@@ -287,7 +287,78 @@ def reconcile(c, u, account, body, trace):
     )
 
 
+def public_settings():
+    config = p.config()
+    return {
+        "LDAP": dict(
+            configured="base" in config,
+            address=p.LDAP,
+            base=config.get("base"),
+            identifier="entryUUID",
+            verify=True,
+        ),
+        "Keycloak": dict(
+            configured="client" in config, issuer=p.ISSUER, client="wamith", pkce="S256"
+        ),
+    }
+
+
+def summary(c, u, provider):
+    external = p.people(provider)
+    roster = json.loads((p.root() / "roster.json").read_text())
+    members = query(
+        c,
+        """SELECT m.account,m.employee,i.subject FROM membership m
+        LEFT JOIN identity i ON m.account=i.account AND m.org=i.org AND i.provider=:p AND i.issuer=:iss
+        WHERE m.org=:org ORDER BY m.employee""",
+        org=u.org,
+        p=provider,
+        iss=p.ISSUERS[provider],
+    ).all()
+    rows = []
+    for m in members:
+        state = "review"
+        try:
+            (person,) = [v for v in roster if v["employee"] == m.employee]
+            if provider == "LDAP":
+                (row,) = [v for v in external if v["employee"] == m.employee]
+            else:
+                (row,) = [v for v in external if v["subject"] == person.get("sub")]
+            subject = row["subject"]
+            if (
+                subject
+                and row["enabled"]
+                and sum(v["subject"] == subject for v in external) == 1
+                and not any(
+                    x.subject == subject and x.account != m.account for x in members
+                )
+            ):
+                if not m.subject:
+                    state = "unlinked"
+                elif m.subject == subject:
+                    state = "linked"
+        except ValueError:
+            pass
+        rows.append(dict(id=m.account, employee=m.employee, state=state))
+    return {"provider": provider, "members": rows}
+
+
 def register(api, actor):
+    @api.get("/provider/settings")
+    def connector_settings(r: Request):
+        """Read only the administrator-facing, non-secret connection properties."""
+        u = actor(r, True)
+        event(r.state.c, u.id, "provider.settings", u.org, r.state.trace)
+        return public_settings()
+
+    @api.get("/directory/summary")
+    def matching(r: Request, provider: Literal["LDAP", "Keycloak"]):
+        """Compare institutional identifiers without disclosing subjects or changing any binding."""
+        u = actor(r, True)
+        result = summary(r.state.c, u, provider)
+        event(r.state.c, u.id, "identity.summary", provider, r.state.trace)
+        return result
+
     @api.get("/directory")
     def info(r: Request):
         u = actor(r, True)
