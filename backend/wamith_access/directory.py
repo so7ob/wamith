@@ -5,7 +5,7 @@ from typing import Literal
 import json
 from fastapi import Request
 from pydantic import BaseModel, ConfigDict, Field
-from .core import query, event, enroll, sha, revoke
+from .core import query, event, enroll, sha, revoke, verified_rows, bind
 from . import providers as p
 
 
@@ -94,14 +94,17 @@ def assign(c, u, account, branch, trace):
     return {"ok": True}
 
 
-def verified(employee):
+def verified(employee, provider=None):
     (person,) = [
         v
         for v in json.loads((p.root() / "roster.json").read_text())
         if v["employee"] == employee
     ]
-    (ldap,) = [v for v in p.directory() if v["employee"] == employee]
-    (kc,) = [v for v in p.realm() if v["subject"] == person["sub"]]
+    ldap, kc = verified_rows(
+        person,
+        p.directory() if provider in (None, "LDAP") else None,
+        p.realm() if provider in (None, "Keycloak") else None,
+    )
     return person, ldap, kc
 
 
@@ -119,10 +122,20 @@ def provision(c, org, employee):
     ).first()
     if old:
         return old.account
-    roster = verified(employee)
-    if not all(row["enabled"] for row in roster[1:]):
+    # A connected installation enrolls against its active provider alone.
+    installation = query(
+        c, "SELECT provider FROM installation WHERE org=:o FOR SHARE", o=org
+    ).first()
+    roster = (
+        verified(employee, installation.provider)
+        if installation
+        else verified(employee)
+    )
+    if not all(row["enabled"] for row in roster[1:] if row is not None):
         raise PermissionError()
     for key, item in zip(("LDAP", "Keycloak"), roster[1:]):
+        if item is None:
+            continue
         if query(
             c,
             "SELECT 1 FROM identity_review WHERE org=:o AND issuer=:i AND previous=:s",
@@ -139,9 +152,10 @@ def reconcile(c, u, account, body, trace):
     issuer = p.ISSUERS[provider]
     target = query(
         c,
-        """SELECT i.id,i.subject,m.employee FROM identity i
-        JOIN membership m ON m.account=i.account WHERE i.org=:org AND i.account=:a
-        AND i.provider=:p AND i.issuer=:iss FOR UPDATE OF i""",
+        """SELECT i.id,coalesce(i.subject,'') AS subject,m.employee FROM membership m
+        LEFT JOIN identity i ON m.account=i.account AND m.org=i.org
+        AND i.provider=:p AND i.issuer=:iss
+        WHERE m.org=:org AND m.account=:a FOR UPDATE OF m""",
         org=u.org,
         a=account,
         p=provider,
@@ -149,7 +163,7 @@ def reconcile(c, u, account, body, trace):
     ).one_or_none()
     if not target or target.employee != body.employee or account == u.id:
         raise PermissionError()
-    person, ldap, kc = verified(body.employee)
+    person, ldap, kc = verified(body.employee, provider)
     row = ldap if provider == "LDAP" else kc
     subject = row["subject"]
     if not row["enabled"] or not subject:
@@ -165,7 +179,9 @@ def reconcile(c, u, account, body, trace):
     ).first():
         raise ValueError("conflicting institutional record")
     fp = sha(
-        json.dumps([target.id, body.employee, provider, target.subject, subject, u.id])
+        json.dumps(
+            [account, target.id, body.employee, provider, target.subject, subject, u.id]
+        )
     )
     if isinstance(body, Approval):
         if fp != body.fingerprint:
@@ -185,13 +201,16 @@ def reconcile(c, u, account, body, trace):
             ticket=body.approval,
             t=trace,
         )
-        query(
-            c,
-            "UPDATE identity SET subject=:s,evidence=:e WHERE id=:id",
-            s=subject,
-            e="directory review " + trace,
-            id=target.id,
-        )
+        if target.id:
+            query(
+                c,
+                "UPDATE identity SET subject=:s,evidence=:e WHERE id=:id",
+                s=subject,
+                e="directory review " + trace,
+                id=target.id,
+            )
+        else:
+            bind(c, account, provider, issuer, subject, "directory review " + trace)
         revoke(c, account)
         event(c, u.id, "identity.approve", account, trace, reason=body.approval)
         return {"ok": True}

@@ -61,7 +61,7 @@ The first resume processes pages 2 and 3. The second has no work. The manual cor
 ## Connected lab
 
 Use isolated PostgreSQL as above on Linux. This mode needs Python 3.12, OpenSSL,
-OpenLDAP 2.6 with mdb, Java 21 and a fresh Keycloak 26.8.4 distribution.
+OpenLDAP 2.6 with mdb for LDAP, Java 21 and a fresh Keycloak 26.8.4 distribution for OIDC. Install only the selected provider for single-provider labs.
 Keep the directory, realm, DB, storage, connector files and generated keys
 outside the checkout. Set WAMITH_PRIVATE to a new absolute private directory,
 LDAP_ROOT to the installation prefix (normally /), and KC_HOME to the disposable
@@ -69,7 +69,14 @@ Keycloak tree. From backend, with requirements.txt installed, run
 `python -m wamith_access.fixture` once. Protect the generated local-credentials.json
 as a secret. Only synthetic users belong here. Do not enable URL logging.
 
-From WAMITH_PRIVATE run the following in separate terminals with a private umask.
+For a single provider use `python -m wamith_access.fixture --only LDAP` or
+`python -m wamith_access.fixture --only Keycloak` instead. The offline operator
+selects the initial provider using the protected connector setting initial.
+The trusted roster maps an employee number to an LDAP employeeNumber or an
+explicit Keycloak subject. Never infer a link from display names or email.
+No inactive connector is required. The fixture generator is only for tests.
+
+From WAMITH_PRIVATE start only the configured servers in separate terminals with a private umask.
 
 ```sh
 "$LDAP_ROOT/usr/sbin/slapd" -f "$PWD/slapd.conf" -h ldaps://127.0.0.1:8636 -d 0
@@ -77,7 +84,14 @@ From WAMITH_PRIVATE run the following in separate terminals with a private umask
 ```
 
 Confirm the roster and specifically nominate the operator employee number with
-`python -m wamith_access.core --nominate "$EMPLOYEE"` from backend. Build with
+`python -m wamith_access.core --nominate "$EMPLOYEE"` from backend. This verifies only the initial provider (LDAP by default).
+Append `--nominee-only` to enroll just that employee. Append `--pair` only
+for a deliberate initial import verified against both live providers.
+Subsequent enrollment uses the active provider. An administrator can verify
+and approve a second binding for another employee before switching. The
+activating administrator must also have a verified target identity. Use a
+second authorized administrator for a missing link, never self-approve.
+Build with
 `npm ci && npm run connected` in frontend. Set WAMITH_UI to the absolute
 dist/connected directory. Run `python -m wamith_access.serve`. Trust only the
 generated lab ca.crt in a disposable browser profile. Open https://127.0.0.1:8543/.
