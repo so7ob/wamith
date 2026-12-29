@@ -55,16 +55,17 @@ def register(api, actor):
     def audit(
         r: Request,
         q: str = Query("", max_length=160),
+        outcome: Literal["","ok","denied"]="",
         before: int | None = Query(None, gt=0, le=9223372036854775807),
     ):
         """Search the organization history, newest first, up to 300 events before an exclusive cursor."""
-        return service(r).audit_trail(q, before)
+        return service(r).audit_trail(q, before, outcome)
 
     @api.get("/audit/export")
-    def export_audit(r: Request, q: str = Query("", max_length=160)):
+    def export_audit(r: Request, outcome: Literal["","ok","denied"]="", q: str = Query("", max_length=160)):
         """Administrator only. Export all matches with pseudonymous actors and references, omitting reasons."""
         return JSONResponse(
-            jsonable_encoder(service(r).audit_export(q)),
+            jsonable_encoder(service(r).audit_export(q,outcome)),
             headers={"Content-Disposition": "attachment; filename=wamith-audit.json"},
         )
 
