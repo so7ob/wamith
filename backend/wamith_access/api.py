@@ -285,4 +285,7 @@ def sync(r: Request):
 directory.register(api, actor)
 roles.register(api, actor)
 routes.register(api, actor)
+from . import tasks
+
+tasks.register(api, actor)
 app.include_router(api)
