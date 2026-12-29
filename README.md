@@ -31,3 +31,7 @@ Use requirements/studio.lock instead of engine.lock for the local Gradio and API
 For training and private checks use requirements/lab.lock in a separate environment with approved offline wheels. Use requirements/tables.lock separately for the table evaluator. Prepare a local copy with `python scripts/with_kit.py "$KIT" "$NEW_COPY"`. The authorized private kit contains a manifest.json mapping relative paths to SHA-256 digests, the benchmark exclusion index under data, evaluation dependencies and fixtures. Never disable benchmark exclusions to work around a missing kit. Supply WAMITH_WHEELS and WAMITH_RESOURCES outside the checkout, then run `bash scripts/verify.sh "$NEW_REPORT"` from that copy. The optional demo script requires a local WAMITH_EXAMPLES directory with an authorized arabic.png and reference page.json and page.txt.
 
 Public checks use `bash scripts/public.sh` with synthetic material. Full OCR, training data, browser and table validation use an isolated private environment. See [CONTRIBUTING.md](CONTRIBUTING.md) and [component attribution](ATTRIBUTION.md).
+
+### Local interface preview
+
+See [frontend](frontend/README.md) for the separate Arabic interface and reviewer tools. Both previews use synthetic data. The Python reader, Studio and local service keep their existing entry points.

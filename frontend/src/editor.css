@@ -1,0 +1,394 @@
+.editor {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1;
+  max-height: calc(var(--vh) - 64px);
+}
+#shell.focus {
+  grid-template-columns: 1fr;
+}
+.focus :is(.top, .side, .bottom) {
+  display: none;
+}
+.focus .editor {
+  max-height: var(--vh);
+}
+.docTitle {
+  height: 69px;
+  gap: 5px;
+}
+.docName {
+  width: 36%;
+}
+.docName > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pager select {
+  width: 93px;
+  padding: 4px;
+}
+.editor .band {
+  display: flex;
+  flex: 1;
+  justify-content: end;
+  align-items: center;
+  overflow: hidden;
+  gap: 0;
+}
+.editor .band button {
+  width: 32px;
+  height: 32px;
+  min-height: 30px;
+}
+.panes {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  background: var(--bg);
+}
+.panes > section {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+.panes.both > .original {
+  flex: 0 0 var(--ratio);
+}
+.original {
+  background: #fffcf4;
+  color: #202438;
+}
+.original small {
+  color: #526984;
+}
+.bar {
+  padding: 0 14px;
+  height: 39px;
+  flex: none;
+  background: var(--sub);
+  color: var(--ink);
+  border-bottom: 1px solid var(--border);
+}
+.bar b {
+  white-space: nowrap;
+  font-size: 13px;
+}
+.scroll {
+  overflow: auto;
+  flex: 1;
+  min-height: 0;
+  overscroll-behavior: contain;
+}
+.paper button,
+.line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  width: 100%;
+  min-height: 51px;
+  background: transparent;
+  text-align: start;
+  justify-content: start;
+  padding: 4px 17px;
+  border-radius: 0;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  font:
+    var(--font)/var(--leading) Naskh,
+    serif;
+}
+.paper button span {
+  flex: 1;
+  padding: 3px 5px;
+  border-radius: 7px;
+}
+.boxed span {
+  outline: 1px dashed #bcd3e6;
+}
+.line textarea {
+  flex: 1;
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  padding: 0 4px;
+  min-height: 28px;
+  resize: none;
+  overflow: hidden;
+}
+.line textarea:focus-visible {
+  outline: 1px dotted var(--blue);
+}
+.line small,
+.paper small {
+  font:
+    12px Wamith,
+    sans-serif;
+  width: 16px;
+  flex: none;
+}
+.paper button[data-active='true'],
+.line[data-active='true'] {
+  background: var(--soft);
+  color: var(--ink);
+  box-shadow: inset -3px 0 var(--blue);
+}
+.paper [data-active='true'] span {
+  outline: 1px dashed var(--blue);
+}
+.line .warning {
+  font:
+    700 12px Wamith,
+    sans-serif;
+}
+[role='separator'] {
+  width: 12px;
+  position: absolute;
+  right: calc(var(--ratio) - 6px);
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(
+    to right,
+    transparent 46%,
+    var(--border) 46%,
+    var(--border) 54%,
+    transparent 54%
+  );
+  z-index: 1;
+}
+[role='separator']:after {
+  content: '';
+  height: 32px;
+  width: 4px;
+  border-radius: 5px;
+  background: var(--muted);
+}
+.editor footer {
+  background: var(--bg);
+  border-top: 1px solid var(--border);
+  padding: 9px 3%;
+  flex: none;
+  flex-wrap: wrap;
+}
+.moreList {
+  display: grid;
+  gap: 3px;
+}
+.moreList button {
+  justify-content: start;
+  border: 0;
+}
+.modes button {
+  flex: 1;
+}
+.mobileCrop {
+  display: none;
+}
+.crop,
+.thumb {
+  padding: 10px;
+  text-align: center;
+  background: #fffaf0;
+  color: #223148;
+  font:
+    20px/1.5 Naskh,
+    serif;
+}
+.thumb {
+  padding-top: 64px;
+  background: repeating-linear-gradient(transparent 0 8px, #ccdeef 8px 10px)
+    center 15px/72% 42px no-repeat #fffaf0;
+}
+@media (max-width: 1190px) {
+  .more span {
+    display: none;
+  }
+  .docName {
+    width: 26%;
+  }
+  .bar {
+    padding: 0 8px;
+  }
+  .docTitle .icon {
+    width: 31px;
+  }
+}
+@media (max-width: 1020px) {
+  .desk:has(.editor) .bottom {
+    display: none;
+  }
+  .editor {
+    max-height: calc(var(--vh) - 58px);
+  }
+}
+@media (max-width: 700px) {
+  .docTitle {
+    height: 78px;
+    display: grid;
+    grid-template-columns: 32px 1fr 32px 32px 37px 32px;
+    gap: 2px;
+  }
+  .docTitle .band {
+    display: none;
+  }
+  .docTitle .docName {
+    width: 100%;
+    grid-column: 2/7;
+  }
+  .docTitle .pager {
+    grid-column: 1/3;
+    gap: 0;
+  }
+  .pager select {
+    width: 78px;
+  }
+  .editor .tabs {
+    height: 35px;
+  }
+  .panes.both .original,
+  [role='separator'] {
+    display: none;
+  }
+  .mobileCrop {
+    display: block;
+    flex: none;
+  }
+  .crop {
+    padding: 5px;
+    font-size: 17px;
+  }
+  .bar {
+    height: 35px;
+    gap: 4px;
+  }
+  .bar b {
+    font-size: 11px;
+  }
+  .line,
+  .paper button {
+    padding-inline: 8px;
+  }
+  .line .warning {
+    padding: 4px;
+    font-size: 10px;
+  }
+  .line .warning svg {
+    display: none;
+  }
+  .editor footer {
+    gap: 3px;
+    padding: 4px;
+  }
+  .editor footer button,
+  .editor footer small {
+    font-size: 11px;
+    padding: 2px 5px;
+    gap: 0;
+  }
+  .editor footer button:not(.icon) svg,
+  .editor footer span {
+    display: none;
+  }
+  .editor footer .icon {
+    width: 22px;
+  }
+}
+@media (max-height: 600px) and (max-width: 700px) {
+  .desk:has(.editor) > .top,
+  .editor .head,
+  .editor footer,
+  .editor .bar {
+    display: none;
+  }
+  .editor {
+    max-height: var(--vh);
+  }
+  .mobileCrop {
+    max-height: 30%;
+    overflow: auto;
+  }
+}
+
+@media (max-width: 700px) {
+  .editor .tabs {
+    height: auto;
+  }
+  .docTitle.row {
+    height: 60px;
+    display: flex;
+    gap: 2px;
+  }
+  .docTitle .docName {
+    width: auto;
+    flex: 1;
+  }
+  .docName h2 {
+    font-size: 13px;
+  }
+  .docName small {
+    font-size: 10px;
+  }
+  .docTitle .icon,
+  .docTitle .more {
+    flex: none;
+    padding: 0;
+    width: 25px;
+  }
+  .docTitle .pager {
+    flex: none;
+    gap: 0;
+  }
+  .pager select {
+    width: 65px;
+    direction: ltr;
+    font-size: 12px;
+  }
+  .docTitle .band {
+    display: none;
+  }
+}
+.paper [data-active='true'] small {
+  color: var(--muted);
+}
+.editor .bar {
+  flex-shrink: 0;
+}
+.editor .bar b,
+.editor .bar span {
+  flex: none;
+}
+.strip {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: none;
+}
+.paper button span {
+  padding: 0;
+  min-width: 0;
+}
+.paper button {
+  height: auto;
+}
+.crop .strip {
+  min-width: 0;
+}
+.mobileCrop .crop {
+  padding: 6px 13px;
+}
+@media (max-width: 700px) {
+  .original .paper {
+    min-width: 100%;
+  }
+  .mobileCrop .strip {
+    min-height: 33px;
+  }
+}

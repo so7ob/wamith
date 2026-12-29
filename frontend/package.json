@@ -1,0 +1,26 @@
+{
+  "name": "wamith-ui",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "node build.mjs",
+    "review": "node build.mjs review",
+    "test": "tsx --test test/*.test.tsx",
+    "verify": "npm run check && npm run build && npm run review && npm test"
+  },
+  "dependencies": {
+    "lucide-react": "0.554.0",
+    "react": "18.3.1",
+    "react-dom": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "@types/react": "18.3.33",
+    "@types/react-dom": "18.3.7",
+    "esbuild": "0.28.2",
+    "prettier": "3.10.3",
+    "tsx": "4.23.16",
+    "typescript": "5.9.3"
+  }
+}
