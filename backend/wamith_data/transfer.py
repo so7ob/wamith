@@ -13,7 +13,7 @@ from . import schema as t
 from .database import engine, lab
 from .legacy import Book, code, database_rows, databases, encode, scan
 from .library import put
-from .storage import Store, lock
+from .storage import Store, lock, digest
 
 
 def raster(book, pdf, page, index):
@@ -57,10 +57,13 @@ def import_book(c, store, org, source, book, assets, model):
     )
     try:
         for n in range(1, book.count + 1):
-            first, current, scores = book.page(n)
-            if not first:
-                raise ValueError("first reading absent")
-            image, thumb = raster(book, pdf, first, n)
+            meta, first, current, scores = book.resolve(n)
+            if first is None:
+                # Preserve the slot. Untrusted text, corrections and score files
+                # remain in the source archive with the decision for this slot.
+                put(c, t.page, **base, number=n, image=None, thumbnail=None)
+                continue
+            image, thumb = raster(book, pdf, first, meta["index"] + 1)
             page = put(
                 c,
                 t.page,
@@ -147,6 +150,99 @@ def import_book(c, store, org, source, book, assets, model):
     return doc
 
 
+def audit_pages(c, book, document):
+    """Compare each legacy slot independently, including the physical PDF page."""
+    doc = c.execute(sa.select(t.document).where(t.document.c.id == document)).one()
+    files = {
+        r.id: r.digest
+        for r in c.execute(sa.select(t.artifact).where(t.artifact.c.org == doc.org))
+    }
+    if files[doc.original] != digest(book.original.read_bytes()):
+        raise ValueError("changed original")
+    pages = {
+        r.number: r
+        for r in c.execute(sa.select(t.page).where(t.page.c.document == document))
+    }
+    if sorted(pages) != list(range(1, book.count + 1)):
+        raise ValueError("changed page set")
+    report = []
+    pdf = (
+        pdfium.PdfDocument(str(book.original))
+        if book.original.suffix.lower() == ".pdf"
+        else None
+    )
+    try:
+        for n, page in pages.items():
+            meta, first, current, scores = book.resolve(n)
+            rows = c.execute(
+                sa.text("""SELECT l.anchor,l.bounds,l.position,f.text,f.confidence
+            FROM region r JOIN line l ON l.region=r.id LEFT JOIN first_reading f ON f.line=l.id
+            WHERE r.page=:page ORDER BY r.position,l.position"""),
+                {"page": page.id},
+            ).all()
+            revision = c.scalar(
+                sa.select(t.revision.c.body).where(
+                    t.revision.c.page == page.id, t.revision.c.token == f"current-{n}"
+                )
+            )
+            actual = [
+                files.get(page.image),
+                files.get(page.thumbnail),
+                [list(r) for r in rows],
+                revision,
+            ]
+            expected = [None, None, [], None]
+            if first is not None:
+                image, thumb = raster(book, pdf, first, meta["index"] + 1)
+                conf = {(tuple(i["box"]), i["text"]): i.get("score") for i in scores}
+                values = []
+                for pos, idx in enumerate(first["order"]):
+                    line = first["lines"][idx]
+                    values.append(
+                        [
+                            f"{n}-{idx}",
+                            line["box"],
+                            pos,
+                            line["text"],
+                            conf.get((tuple(line["box"]), line["text"])),
+                        ]
+                    )
+                expected = [
+                    digest(image),
+                    digest(thumb),
+                    values,
+                    {
+                        "lines": [x["text"] for x in current["lines"]],
+                        "order": current["order"],
+                    }
+                    if current
+                    else None,
+                ]
+            report.append(
+                {
+                    **meta,
+                    "page": page.id,
+                    "lines": len(rows),
+                    "measured": sum(r.confidence is not None for r in rows),
+                    "expected": code(expected),
+                    "actual": code(actual),
+                    "differences": [
+                        k
+                        for k, x, y in zip(
+                            ("image", "thumbnail", "lines", "revision"),
+                            expected,
+                            actual,
+                        )
+                        if x != y
+                    ],
+                }
+            )
+    finally:
+        if pdf:
+            pdf.close()
+    return sorted(report, key=lambda x: x["slot"])
+
+
 def apply(root, expected, org, *, interrupt_after=None):
     root = Path(root).resolve(strict=True)
     plan = scan(root)
@@ -200,6 +296,29 @@ def apply(root, expected, org, *, interrupt_after=None):
                     or mapping.classification != row["status"]
                 ):
                     raise ValueError("existing mapping needs reconciliation")
+                if key in books and mapping.document:
+                    book = books[key]
+                    if book.fingerprint() != row["digest"]:
+                        raise ValueError("book changed")
+                    differences = [
+                        r
+                        for r in audit_pages(c, book, mapping.document)
+                        if r["differences"]
+                    ]
+                    if differences:
+                        # Never modify an immutable reading in place. Preserve all IDs
+                        # and revisions, block access until an explicit rebuild.
+                        evidence = {**mapping.evidence, "page_hold": differences}
+                        if evidence != mapping.evidence:
+                            c.execute(
+                                t.match.update()
+                                .where(t.match.c.id == mapping.id)
+                                .values(evidence=evidence)
+                            )
+                        processed.append(
+                            (key, source.id, mapping.document, "quarantined")
+                        )
+                        continue
                 processed.append((key, source.id, mapping.document, "retained"))
                 continue
             source = put(
@@ -275,6 +394,11 @@ def apply(root, expected, org, *, interrupt_after=None):
                     "reason": row["reason"],
                     "archive": archive,
                     "artifacts": sorted(files),
+                    **(
+                        {"slots": row["slots"], "unresolved": row["unresolved"]}
+                        if key in books
+                        else {}
+                    ),
                 },
             )
             processed.append((key, source, target, "inserted"))
@@ -294,6 +418,10 @@ if __name__ == "__main__":
     result = apply(args.directory, args.apply, args.organization)
     print(
         json.dumps(
-            {"processed": len(result), "new": sum(x[-1] == "inserted" for x in result)}
+            {
+                "processed": len(result),
+                "new": sum(x[-1] == "inserted" for x in result),
+                "quarantined": sum(x[-1] == "quarantined" for x in result),
+            }
         )
     )

@@ -29,13 +29,24 @@ def bind(c, actor, provider, issuer, subject, evidence):
     )
 
 
+def available():
+    return (
+        ~select(t.match.c.id)
+        .where(
+            t.match.c.source == t.document.c.source,
+            t.match.c.evidence.has_key("page_hold"),
+        )
+        .exists()
+    )
+
+
 def library(c, actor):
     user = principal(c, actor)
     d = t.document.c
     return list(
         c.execute(
             select(d.id, d.title)
-            .where(d.org == user.org, d.owner == actor, ~d.deleted)
+            .where(d.org == user.org, d.owner == actor, ~d.deleted, available())
             .order_by(d.id)
         ).mappings()
     )
@@ -45,7 +56,7 @@ def access(c, actor, key, *, edit=False, reason="", include_deleted=False):
     user = principal(c, actor)
     d = t.document.c
     doc = (
-        c.execute(select(t.document).where(d.org == user.org, d.id == key))
+        c.execute(select(t.document).where(d.org == user.org, d.id == key, available()))
         .mappings()
         .one_or_none()
     )
