@@ -4,6 +4,7 @@ from uuid import UUID
 from typing import Literal
 from fastapi import Request, Response, Query
 from fastapi.responses import JSONResponse
+from fastapi.encoders import jsonable_encoder
 from pydantic import Field, BaseModel, ConfigDict
 from .books import Library
 
@@ -51,8 +52,21 @@ def register(api, actor):
         return service(r).search(q, deleted, reason)
 
     @api.get("/audit")
-    def audit(r: Request):
-        return service(r).audit_trail()
+    def audit(
+        r: Request,
+        q: str = Query("", max_length=160),
+        before: int | None = Query(None, gt=0, le=9223372036854775807),
+    ):
+        """Search the organization history, newest first, up to 300 events before an exclusive cursor."""
+        return service(r).audit_trail(q, before)
+
+    @api.get("/audit/export")
+    def export_audit(r: Request, q: str = Query("", max_length=160)):
+        """Administrator only. Export all matches with pseudonymous actors and references, omitting reasons."""
+        return JSONResponse(
+            jsonable_encoder(service(r).audit_export(q)),
+            headers={"Content-Disposition": "attachment; filename=wamith-audit.json"},
+        )
 
     @api.post("/trash")
     def change_trash(r: Request, body: Batch):
