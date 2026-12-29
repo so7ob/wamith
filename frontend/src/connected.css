@@ -236,3 +236,11 @@
   border-color: var(--blue);
   background: var(--soft);
 }
+.connected dialog.surface {
+  color: var(--text);
+  margin: auto;
+  max-width: min(94vw, 36rem);
+}
+.connected dialog::backdrop {
+  background: rgb(0 22 44 / 45%);
+}
