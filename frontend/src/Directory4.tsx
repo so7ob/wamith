@@ -14,7 +14,20 @@ type Candidate = {
   changed: boolean
   fingerprint: string
 }
-export function Directory({ page, user }: { page: string; user: User }) {
+type Filters = { term: string; role: string }
+export function Directory({
+  page,
+  user,
+  filters,
+  filter,
+  change,
+}: {
+  page: string
+  user: User
+  filters: Filters
+  filter: (filters: Filters) => void
+  change: (key: string, id?: string) => void
+}) {
   const [data, set] = useState<Info>()
   const [status, report] = useState('')
   const [busy, wait] = useState(false)
@@ -50,7 +63,7 @@ export function Directory({ page, user }: { page: string; user: User }) {
     }
   }, [provider, page, data])
   const [match, show] = useState<Candidate>()
-  const [term, filter] = useState('')
+  const { term, role } = filters
   function resetForm() {
     select(undefined)
     clear((v) => v + 1)
@@ -308,7 +321,10 @@ export function Directory({ page, user }: { page: string; user: User }) {
         </>
       ) : (
         <>
-          <h1>المستخدمون</h1>
+          <div className="tools4">
+            <h1>المستخدمون</h1>
+            <button onClick={() => change('provider')}>معاينة المزامنة</button>
+          </div>
           <form
             className="tools4"
             onSubmit={(e) => {
@@ -327,14 +343,32 @@ export function Directory({ page, user }: { page: string; user: User }) {
             />
             <button disabled={busy}>تهيئة من السجل المؤسسي</button>
           </form>
-          <input
-            placeholder="بحث في المستخدمين"
-            aria-label="بحث في المستخدمين"
-            onChange={(e) => filter(e.target.value)}
-          />
+          <div className="tools4">
+            <input
+              placeholder="بحث في المستخدمين"
+              value={term}
+              aria-label="بحث في المستخدمين"
+              onChange={(e) => filter({ term: e.target.value, role })}
+            />
+            <select
+              aria-label="تصفية حسب الدور"
+              value={role}
+              onChange={(e) => filter({ term, role: e.target.value })}
+            >
+              <option value="">الكل</option>
+              <option value="reader">مستخدم عادي</option>
+              <option value="premium">مستخدم مميز</option>
+              <option value="admin">مسؤول النظام</option>
+            </select>
+          </div>
           {data.members
-            .filter((m) =>
-              [m.label, m.login, m.employee].join(' ').includes(term),
+            .filter(
+              (m) =>
+                (!role || m.role === role) &&
+                [m.label, m.login, m.employee]
+                  .join(' ')
+                  .toLowerCase()
+                  .includes(term.trim().toLowerCase()),
             )
             .map((m) => (
               <article key={m.id} className="person4">
@@ -367,6 +401,19 @@ export function Directory({ page, user }: { page: string; user: User }) {
                     ))}
                   </select>
                 </label>
+                <span>
+                  {{ reader: 'عادي', premium: 'مميز', admin: 'مسؤول' }[m.role]}
+                </span>
+                {m.id !== user.id ? (
+                  <button
+                    aria-label={'صلاحيات ' + m.employee}
+                    onClick={() => change('roles', m.id)}
+                  >
+                    الصلاحيات
+                  </button>
+                ) : (
+                  <span>حسابي</span>
+                )}
               </article>
             ))}
         </>

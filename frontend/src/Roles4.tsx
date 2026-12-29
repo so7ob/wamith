@@ -57,9 +57,9 @@ export function Rights() {
     </section>
   )
 }
-export function Roles({ user }: { user: User }) {
+export function Roles({ user, employee }: { user: User; employee: string }) {
   const [data, set] = useState<Policies>()
-  const [person, choose] = useState('')
+  const [person, choose] = useState(employee)
   const [busy, wait] = useState(false)
   const [status, report] = useState('')
   function load() {

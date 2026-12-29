@@ -5,6 +5,16 @@ import { Directory } from './Directory4'
 import { useState, useRef, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
+  UsersRound,
+  Building2,
+  LibraryBig,
+  FileSearch,
+  ChartNoAxesCombined,
+  Network,
+  Link2,
+  ContactRound,
+  ArrowRight,
+  type LucideIcon,
   Moon,
   Sun,
   ShieldCheck,
@@ -17,7 +27,7 @@ import { request, User, message, Failure } from './gateway'
 import './style.css'
 import './connected.css'
 
-function Provider({ user }: { user: User }) {
+function Provider({ user, review }: { user: User; review: () => void }) {
   const [target, set] = useState(user.provider)
   const dialog = useRef<HTMLDialogElement>(null)
   type Settings = {
@@ -157,6 +167,9 @@ function Provider({ user }: { user: User }) {
         <button disabled={busy} onClick={() => run('sync')}>
           مزامنة الحالة
         </button>
+        <button disabled={busy} onClick={review}>
+          مراجعة المطابقة
+        </button>
       </div>
       <p role="status">{status}</p>
       {preview && (
@@ -278,6 +291,20 @@ function Signin({
   )
 }
 
+const sections: [string, string, LucideIcon][] = [
+  ['users', 'المستخدمون', ContactRound],
+  ['entities', 'الشركات والفروع', Building2],
+  ['roles', 'الأدوار والصلاحيات', ShieldCheck],
+  ['links', 'مطابقة الهويات', Link2],
+  ['provider', 'الدليل والمصادقة', Network],
+]
+const menu: [string, string, LucideIcon][] = [
+  ['account', 'الملف الشخصي', UserRound],
+  ['books', 'مكتبتي', LibraryBig],
+  ['inspect', 'اطلاع الإدارة', FileSearch],
+  ['users', 'المستخدمون والجهات', UsersRound],
+  ['audit', 'التقارير والتدقيق', ChartNoAxesCombined],
+]
 function Workspace({ user }: { user: User }) {
   const guard: Guard = useRef()
   function navigate(next: () => void) {
@@ -287,46 +314,43 @@ function Workspace({ user }: { user: User }) {
   const [page, go] = useState(
     location.hash.startsWith('#book/') ? 'books' : 'account',
   )
-  const menu = [
-    ['account', 'الملف الشخصي'],
-    ['books', 'مكتبتي'],
-    ...(user.role === 'admin'
-      ? [
-          ['inspect', 'اطلاع الإدارة'],
-          ['users', 'المستخدمون'],
-          ['audit', 'سجل التدقيق'],
-          ['roles', 'الأدوار والصلاحيات'],
-          ['links', 'مطابقة الهويات'],
-          ['entities', 'الشركات والفروع'],
-          ['provider', 'الدليل والمصادقة'],
-        ]
-      : []),
-  ]
+  const [filters, filter] = useState({ term: '', role: '' })
+  const [employee, select] = useState('')
+  const admin = user.role === 'admin'
+  const inPeople = admin && sections.some(([k]) => k === page)
+  const group = inPeople ? 'users' : page
+  function change(key: string, member = '') {
+    navigate(() => {
+      history.replaceState(null, '', '/')
+      select(member)
+      go(key)
+    })
+  }
+  useEffect(() => {
+    for (const name of ['.rail4', '.sub4']) {
+      document
+        .querySelector(name + ' [aria-current]')
+        ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  }, [page])
   const [error, report] = useState('')
   return (
     <div className="workspace4">
-      <div className="rail4">
+      <nav className="rail4" aria-label="أقسام وميض">
         <span className="brand">وميض</span>
-        {menu.map(([k, n]) => (
-          <button
-            key={k}
-            aria-current={page === k ? 'page' : undefined}
-            onClick={() =>
-              navigate(() => {
-                history.replaceState(null, '', '/')
-                go(k)
-              })
-            }
-          >
-            {k === 'account' ? (
-              <UserRound size={17} />
-            ) : (
-              <ShieldCheck size={17} />
-            )}
-            {n}
-          </button>
-        ))}
-      </div>
+        {menu
+          .filter(([key]) => admin || key === 'account' || key === 'books')
+          .map(([k, n, Icon]) => (
+            <button
+              key={k}
+              aria-current={group === k ? 'page' : undefined}
+              onClick={() => change(k)}
+            >
+              <Icon size={18} />
+              {n}
+            </button>
+          ))}
+      </nav>
       <div className="bar4">
         <b>{user.label}</b>
         <button
@@ -347,7 +371,33 @@ function Workspace({ user }: { user: User }) {
           خروج
         </button>
       </div>
-      <div className="content4" key={page}>
+      <main className="content4" key={page} tabIndex={0}>
+        {inPeople && (
+          <section className="people4">
+            <h2>المستخدمون والجهات</h2>
+            <nav className="sub4" aria-label="إدارة المستخدمين والجهات">
+              {sections.map(([k, n, Icon]) => (
+                <button
+                  key={k}
+                  aria-current={page === k ? 'page' : undefined}
+                  onClick={() => change(k)}
+                >
+                  <Icon size={17} />
+                  {n}
+                </button>
+              ))}
+            </nav>
+            {page !== 'users' && (
+              <button onClick={() => change('users')}>
+                <ArrowRight size={16} />
+                العودة إلى المستخدمين
+              </button>
+            )}
+          </section>
+        )}
+        {admin && page === 'audit' && (
+          <h2 className="people4">التقارير والتدقيق</h2>
+        )}
         {error && <p role="alert">{error}</p>}
         {page === 'account' && (
           <div className="surface">
@@ -372,15 +422,24 @@ function Workspace({ user }: { user: User }) {
           </div>
         )}
         {['users', 'entities', 'links'].includes(page) && (
-          <Directory key={page} page={page} user={user} />
+          <Directory
+            key={page}
+            page={page}
+            user={user}
+            filters={filters}
+            filter={filter}
+            change={change}
+          />
         )}
         {page === 'books' && <Library guard={guard} user={user} />}
         {page === 'inspect' && <Library guard={guard} user={user} inspect />}
         {page === 'audit' && <Audit />}
-        {page === 'roles' && <Roles user={user} />}
+        {page === 'roles' && <Roles user={user} employee={employee} />}
         {page === 'account' && <Rights />}
-        {page === 'provider' && <Provider user={user} />}
-      </div>
+        {page === 'provider' && (
+          <Provider user={user} review={() => change('links')} />
+        )}
+      </main>
     </div>
   )
 }
