@@ -1,4 +1,4 @@
-import { revise } from './revisions'
+import { revise, finish, restoreDraft } from './revisions'
 import { units } from './jobs'
 import {
   useEffect,
@@ -31,6 +31,7 @@ import {
 import { Tabs } from './main'
 import {
   BookView,
+  publication,
   TableEditor,
   CropForm,
   Layout,
@@ -100,8 +101,9 @@ export function Editor() {
       : expression,
     'gu',
   )
-  const undo = useRef<Edits[]>([]),
-    redo = useRef<Edits[]>([])
+  const draft = { edits: b.edits, workbook: b.workbook }
+  const undo = useRef<(typeof draft)[]>([]),
+    redo = useRef<(typeof draft)[]>([])
   const container = useRef<HTMLDivElement>(null)
   const [head, w0] = useMeasure(),
     [left, w1] = useMeasure(),
@@ -132,12 +134,11 @@ export function Editor() {
   }
   const commit = (edits: Edits) => {
     if (JSON.stringify(edits) === JSON.stringify(b.edits)) return
-    undo.current.push(b.edits)
+    undo.current.push(draft)
     redo.current = []
     save({
       edits,
       saved: 'مسودة محفوظة محليًا',
-      done: b.done.filter((x) => x !== b.page),
     })
   }
   const edit = (i: number, value: string) =>
@@ -152,11 +153,10 @@ export function Editor() {
         const [s, t] = key === 'undo' ? [undo, redo] : [redo, undo]
         const edits = s.current.pop()
         if (edits) {
-          t.current.push(b.edits)
+          t.current.push(draft)
           save({
-            edits,
+            ...edits,
             saved: 'مسودة محفوظة محليًا',
-            done: b.done.filter((x) => x !== b.page),
           })
         } else notify('لا تغييرات متاحة')
         break
@@ -208,8 +208,9 @@ export function Editor() {
         })
         break
       case 'copy':
+        if (!copyText) return notify('لا يتوفر نص للنسخ من المصدر المختار')
         navigator.clipboard
-          ?.writeText(pageText)
+          ?.writeText(copyText)
           .then(() => notify('نُسخ نص الصفحة'))
           .catch(() => show('copy'))
         if (!navigator.clipboard) show('copy')
@@ -362,14 +363,37 @@ export function Editor() {
     if (!next) return notify('هذه النسخة محفوظة بالفعل')
     if (!persist({ book: next })) return
     if (restore) {
-      undo.current.push(b.edits)
+      undo.current.push(draft)
       redo.current = []
     }
     choose(next.versions.length)
     notify(next.saved)
   }
+  const selectedVersion = publication(b, units(doc), false, false, true, choice)
+  const draftVersion = publication(b, units(doc), false, false, true, -1)
+  const copyText =
+    r.selected_tab === 'export' ||
+    modal === 'preview' ||
+    r.key === 'whole' ||
+    r.key === 'typography'
+      ? publication(b, units(doc), false, false, true).text
+      : r.selected_tab === 'versions'
+        ? selectedVersion.text
+        : draftVersion.text
   const variant = (name: string) =>
-    name === 'original' ? rows.map((x) => x.read).join('\n') : pageText
+    name === 'original'
+      ? rows.map((x) => x.read).join('\n')
+      : name === 'copy'
+        ? copyText
+        : pageText
+  const recover = (number: number) => {
+    if (!b.versions[number - 1]) return notify('لا توجد نسخة محفوظة')
+    const next = restoreDraft(b, number)
+    if (persist({ book: { ...b, ...next, saved: 'مسودة مستعادة' } })) {
+      undo.current.push(draft)
+      redo.current = []
+    }
+  }
   const more = modal === 'more'
   const [menu, setMenu] = useState<string[]>([])
   useLayoutEffect(() => {
@@ -621,16 +645,7 @@ export function Editor() {
             <div className="row">
               <button
                 className="soft"
-                onClick={() =>
-                  save({
-                    approved: done
-                      ? b.approved
-                      : { ...b.approved, [b.page]: { ...b.edits } },
-                    done: done
-                      ? b.done.filter((x) => x !== b.page)
-                      : [...b.done, b.page],
-                  })
-                }
+                onClick={() => persist({ book: { ...b, ...finish(b) } })}
               >
                 <Check />
                 {done ? 'إعادة فتح' : 'إنهاء الصفحة'}
@@ -682,15 +697,12 @@ export function Editor() {
                 <div className="two wide">
                   <div>
                     <h3>الإصدار المختار</h3>
-                    <p className="samplePage">
-                      {rows
-                        .map((x) => b.versions[choice - 1]?.[x.id] ?? x.read)
-                        .join('\n')}
-                    </p>
+                    <p className="samplePage">{selectedVersion.text}</p>
+                    <p role="status">{selectedVersion.message}</p>
                   </div>
                   <div>
                     <h3>المسودة الحالية</h3>
-                    <p className="samplePage">{pageText}</p>
+                    <p className="samplePage">{draftVersion.text}</p>
                   </div>
                 </div>
                 <div className="row wrap">
@@ -702,7 +714,7 @@ export function Editor() {
                   </button>
                 </div>
                 {b.versions.map((v, i) => (
-                  <button key={i} onClick={() => commit(v)}>
+                  <button key={i} onClick={() => recover(i + 1)}>
                     استعادة النسخة {i + 1} إلى المسودة
                   </button>
                 ))}
@@ -903,9 +915,10 @@ export function Editor() {
               )}
               <button onClick={close}>الاحتفاظ بالمسودة المحلية</button>
               <button
+                disabled={modal !== 'conflict' && !b.versions.length}
                 onClick={() => {
                   if (modal === 'conflict') edit(b.index, cur.original)
-                  else commit(b.versions.at(-1) || b.edits)
+                  else recover(b.versions.length)
                   close()
                 }}
               >

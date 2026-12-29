@@ -104,6 +104,8 @@ export const initialBook = {
   edits: {} as Record<string, string>,
   workbook: undefined as import('./workbook').Workbook | undefined,
   revisions: [] as import('./revisions').Revision[],
+  layouts: [] as (import('./workbook').Workbook['pages'] | null)[],
+  approvedLayouts: {} as Record<number, import('./workbook').Workbook['pages']>,
   approved: {} as Record<number, Record<string, string>>,
   versions: [] as Record<string, string>[],
   done: [] as number[],
