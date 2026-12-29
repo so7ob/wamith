@@ -787,7 +787,13 @@ function Compare() {
 }
 function Jobs() {
   const { r, a, set, go } = useApp()
-  const job = jobs.find((j) => j[2] === r.key && j[2] !== 'task') || jobs[a.job]
+  const job =
+    r.key === 'pages' &&
+    ['task', 'processing', 'failDetail', 'partDetail'].includes(a.jobOrigin)
+      ? jobs[a.job]
+      : jobs.find((j) => j[2] === r.key && j[2] !== 'task') || jobs[a.job]
+  const total = 24,
+    completed = Math.round((total * job[3]) / 100)
   if (!r.is_tab)
     return (
       <div className="two wide">
@@ -801,16 +807,13 @@ function Jobs() {
             {r.key === 'failDetail'
               ? 'تعذرت قراءة الصورة. راجع جودة المصدر.'
               : r.key === 'partDetail'
-                ? 'اكتملت 3 من 4 صفحات. أعد فحص الصفحة الرابعة.'
+                ? `اكتملت ${completed} من ${total} صفحة. المتبقي ${total - completed} صفحات.`
                 : 'تفاصيل سير المعالجة التمثيلية'}
           </p>
           <div className="pagesMap">
-            {Array.from({ length: 24 }, (_, i) => (
-              <span
-                className={i < Math.round(job[3] * 0.24) ? 'badge' : 'warning'}
-                key={i}
-              >
-                {i + 1} {i < Math.round(job[3] * 0.24) ? '✓' : '·'}
+            {Array.from({ length: total }, (_, i) => (
+              <span className={i < completed ? 'badge' : 'warning'} key={i}>
+                {i + 1} {i < completed ? '✓' : '·'}
               </span>
             ))}
           </div>
@@ -829,7 +832,19 @@ function Jobs() {
         <section className="card stack">
           <h2>ملخص المهمة</h2>
           <p>{a.files[jobs.indexOf(job)].title}</p>
-          <p>{job[1]} · عينة من 24 صفحة</p>
+          <p>
+            {job[1]} · عينة من {total} صفحة
+          </p>
+          {r.key !== 'pages' && (
+            <button
+              onClick={() => {
+                set({ job: jobs.indexOf(job), jobOrigin: r.key })
+                go('pages')
+              }}
+            >
+              تقدّم كل صفحة
+            </button>
+          )}
           <button onClick={() => go('library')}>عرض التحويلات</button>
           <button onClick={() => go('support')}>طلباتي</button>
         </section>
@@ -877,7 +892,14 @@ function Jobs() {
 }
 function Help() {
   const { r, a, set, go } = useApp(),
-    [title, change] = useState('')
+    [title, change] = useState(''),
+    [body, describe] = useState(''),
+    [job, choose] = useState('')
+  const info = a.ticketInfo?.[a.ticket] || {
+    job: '0',
+    closed: false,
+    body: 'عينة من استفسار عن القراءة',
+  }
   if (r.key === 'help')
     return (
       <div className="card stack">
@@ -900,6 +922,10 @@ function Help() {
         onSubmit={(e) => {
           e.preventDefault()
           set({
+            ticketInfo: {
+              ...a.ticketInfo,
+              [a.tickets.length]: { body, job, closed: false },
+            },
             tickets: [...a.tickets, title.trim()],
             ticket: a.tickets.length,
           })
@@ -907,6 +933,27 @@ function Help() {
         }}
       >
         <h2>طلب مساعدة تجريبي</h2>
+        <Field label="المهمة المرتبطة">
+          <select
+            aria-label="المهمة المرتبطة"
+            value={job}
+            onChange={(e) => choose(e.target.value)}
+          >
+            <option value="">طلب عام</option>
+            {jobs.map((j, i) => (
+              <option value={i} key={i}>
+                WMD-{301 + i} · {j[1]}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="ماذا حدث؟">
+          <textarea
+            value={body}
+            maxLength={800}
+            onChange={(e) => describe(e.target.value)}
+          />
+        </Field>
         <Field label="الموضوع">
           <input
             maxLength={120}
@@ -930,7 +977,33 @@ function Help() {
     return (
       <div className="card stack">
         <h2>{a.tickets[a.ticket]}</h2>
-        <p>HD-{24 + a.ticket} · قيد المراجعة</p>
+        <p>
+          HD-{24 + a.ticket} · {info.closed ? 'مغلق' : 'قيد المراجعة'}
+        </p>
+        <p>{info.body}</p>
+        {info.job && (
+          <button
+            onClick={() => {
+              set({ job: +info.job, jobOrigin: 'jobs' })
+              go(jobs[+info.job][2])
+            }}
+          >
+            فتح المهمة
+          </button>
+        )}
+        <button
+          disabled={info.closed}
+          onClick={() =>
+            set({
+              ticketInfo: {
+                ...a.ticketInfo,
+                [a.ticket]: { ...info, closed: true },
+              },
+            })
+          }
+        >
+          إغلاق الطلب
+        </button>
         <button onClick={() => go('support')}>العودة إلى طلباتي</button>
       </div>
     )
@@ -948,7 +1021,7 @@ function Help() {
         rows={a.tickets.map((t, i) => [
           'HD-' + (24 + i),
           t,
-          'قيد المراجعة',
+          a.ticketInfo?.[i]?.closed ? 'مغلق' : 'قيد المراجعة',
           <button
             onClick={() => {
               set({ ticket: i })
@@ -1054,6 +1127,18 @@ export function Pages() {
               <>
                 <p>استخدم حساب الجهة للوصول إلى مساحة عملك.</p>
                 <small>محاكاة محلية دون كلمة مرور أو اتصال بالدليل</small>
+                {r.key === 'login' ? (
+                  <>
+                    <Field label="اسم المستخدم">
+                      <input readOnly value="demo" />
+                    </Field>
+                    <Field label="كلمة المرور">
+                      <input readOnly value="••••••" autoComplete="off" />
+                    </Field>
+                  </>
+                ) : (
+                  <p>الدخول الموحّد · Keycloak</p>
+                )}
                 <Field label="الحساب">
                   <input value={roles[a.role]} readOnly />
                 </Field>

@@ -1,3 +1,4 @@
+import { Scenarios } from './samples'
 import { useState } from 'react'
 import { route, routes } from './routes'
 import { Entry, Grid, Progress, useApp, Field } from './ui'
@@ -297,6 +298,7 @@ export function Representation() {
         </p>
         <button onClick={() => go(next)}>{route(next)!.title}</button>
       </div>
+      {r.role_in_v41 === 2 && <Scenarios />}
       {summaries[r.group] && <Metrics items={summaries[r.group]} />}
       {dashboard && (
         <Metrics

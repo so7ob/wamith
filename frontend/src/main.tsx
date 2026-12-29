@@ -53,6 +53,7 @@ import {
 } from './ui'
 import { Pages, LibraryActions } from './pages'
 import { Editor } from './editor'
+import { Scenarios } from './samples'
 const Gallery: typeof import('./review').Gallery | null = REVIEW
   ? require('./review').Gallery
   : null
@@ -364,9 +365,17 @@ function Shell() {
             </div>
             <main ref={body} tabIndex={0}>
               {r.key === 'designKit' && Gallery ? (
-                <Gallery />
+                <>
+                  <Gallery />
+                  <Scenarios key={'sample' + a.role + r.key} />
+                </>
               ) : (
-                <Pages key={a.role + '-' + r.key} />
+                <>
+                  <Pages key={a.role + '-' + r.key} />
+                  {r.role_in_v41 !== 2 && (
+                    <Scenarios key={'sample' + a.role + r.key} />
+                  )}
+                </>
               )}
             </main>
           </>

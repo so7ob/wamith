@@ -110,6 +110,7 @@ export const initialBook = {
   page: 1,
   index: 2,
   edits: {} as Record<string, string>,
+  workbook: undefined as import('./workbook').Workbook | undefined,
   versions: [] as Record<string, string>[],
   done: [] as number[],
   sent: [] as string[],
@@ -131,6 +132,13 @@ export function account(role: number) {
     job: 0,
     jobQuery: '',
     ticket: 0,
+    caseClosed: false,
+    reply: '',
+    training: { state: 'قيد العرض', point: 0 },
+    ticketInfo: {} as Record<
+      number,
+      { body: string; job: string; closed: boolean }
+    >,
     tickets: ['استفسار عن قراءة صفحة'],
     origin: 'library',
     upload: '',

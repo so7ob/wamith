@@ -1035,3 +1035,23 @@ dialog section.stack {
     grid-template-columns: repeat(4, 1fr);
   }
 }
+.sampleControls {
+  margin-block: 16px;
+  overflow-wrap: anywhere;
+}
+.sampleControls summary {
+  cursor: pointer;
+  font-weight: bold;
+}
+.sampleControls[open] summary {
+  margin-bottom: 16px;
+}
+.sampleControls output {
+  border-inline-start: 3px solid;
+  padding-inline: 12px;
+}
+.sampleControls input:not([type='checkbox']),
+.sampleControls select {
+  max-width: 100%;
+  min-width: 0;
+}

@@ -17,10 +17,23 @@ import {
   Send,
   WandSparkles,
 } from 'lucide-react'
-import { useApp, Icon, Modal, Settings, Grid, Field } from './ui'
+import { useApp, Icon, Modal, Settings, Field } from './ui'
 import { lines, modes, type Mode } from './data'
-import { tools, distribute, shortcut } from './commands'
+import {
+  tools,
+  distribute,
+  shortcut,
+  directCommands,
+  remaining,
+} from './commands'
 import { Tabs } from './main'
+import {
+  BookView,
+  TableEditor,
+  CropForm,
+  Layout,
+  ExportOptions,
+} from './workbook'
 import './editor.css'
 // Each synthetic source line is a 540 by 40 image. The crop reuses its exact geometry.
 function Strip({ id, value }: { id: string; value: string }) {
@@ -76,19 +89,29 @@ export function Editor() {
     [angle, rotate] = useState(0)
   const [phrase, find] = useState(''),
     [replacement, replace] = useState('')
+  const [choice, choose] = useState(0)
+  const [word, exact] = useState(false)
+  const expression = phrase.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = new RegExp(
+    word
+      ? '(?<![\\p{L}\\p{M}\\p{N}])' + expression + '(?![\\p{L}\\p{M}\\p{N}])'
+      : expression,
+    'gu',
+  )
   const undo = useRef<Edits[]>([]),
     redo = useRef<Edits[]>([])
   const container = useRef<HTMLDivElement>(null)
   const [head, w0] = useMeasure(),
     [left, w1] = useMeasure(),
     [right, w2] = useMeasure()
-  const { visible, hidden } = distribute(p.mode, [w0, w1, w2])
+  const { visible } = distribute(p.mode, [w0, w1, w2])
   const rows = lines(b.page),
     cur = rows[b.index],
     start = Math.floor(b.index / p.batch) * p.batch,
     shown = rows.slice(start, start + p.batch)
   const text = (i: number) => b.edits[rows[i].id] ?? rows[i].read
   const pageText = rows.map((_, i) => text(i)).join('\n')
+  const matches = phrase ? pageText.match(match)?.length || 0 : 0
   const done = b.done.includes(b.page),
     signature = JSON.stringify([b.page, pageText])
   const select = (index: number, focusLine = false) => {
@@ -327,6 +350,24 @@ export function Editor() {
   const variant = (name: string) =>
     name === 'original' ? rows.map((x) => x.read).join('\n') : pageText
   const more = modal === 'more'
+  const [menu, setMenu] = useState<string[]>([])
+  useLayoutEffect(() => {
+    if (!more) return
+    const root = container.current!
+    const syncMenu = () => {
+      const next = remaining(p.mode, review, r.key, directCommands(root))
+      setMenu((prev) => (prev.join() === next.join() ? prev : next))
+    }
+    syncMenu()
+    const ro = new ResizeObserver(syncMenu)
+    for (const node of root.querySelectorAll('.band, main, .head'))
+      ro.observe(node)
+    window.addEventListener('resize', syncMenu)
+    return () => {
+      ro.disconnect()
+      window.removeEventListener('resize', syncMenu)
+    }
+  })
   const crop = (
     <div className="crop" data-crop={cur.id}>
       <Strip id={cur.id} value={cur.original} />
@@ -594,67 +635,81 @@ export function Editor() {
             {r.selected_tab === 'versions' ? (
               <>
                 <button onClick={version}>حفظ نسخة</button>
+                <Field label="إصدارات الصفحة">
+                  <select
+                    aria-label="إصدارات الصفحة"
+                    value={choice}
+                    onChange={(e) => choose(+e.target.value)}
+                  >
+                    <option value="0">القراءة الأولى</option>
+                    {b.versions.map((_, i) => (
+                      <option key={i} value={i + 1}>
+                        نسخة {i + 1}
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+                <div className="two wide">
+                  <div>
+                    <h3>الإصدار المختار</h3>
+                    <p className="samplePage">
+                      {rows
+                        .map((x) => b.versions[choice - 1]?.[x.id] ?? x.read)
+                        .join('\n')}
+                    </p>
+                  </div>
+                  <div>
+                    <h3>المسودة الحالية</h3>
+                    <p className="samplePage">{pageText}</p>
+                  </div>
+                </div>
+                <div className="row wrap">
+                  <button
+                    onClick={() => {
+                      const edits = { ...b.edits }
+                      for (const x of rows)
+                        edits[x.id] = b.versions[choice - 1]?.[x.id] ?? x.read
+                      commit(edits)
+                    }}
+                  >
+                    استعادة كمراجعة جديدة
+                  </button>
+                  <button onClick={() => go('editor')}>
+                    الاحتفاظ بالحالية
+                  </button>
+                </div>
                 {b.versions.map((v, i) => (
                   <button key={i} onClick={() => commit(v)}>
                     استعادة النسخة {i + 1}
                   </button>
                 ))}
                 {['recovery', 'conflict', 'original'].map((key) => (
-                  <button key={key} onClick={() => go(key)}>
+                  <button
+                    data-command={key}
+                    data-place="content"
+                    key={key}
+                    onClick={() => go(key)}
+                  >
                     {tools[key][0]}
                   </button>
                 ))}
               </>
             ) : r.key === 'table' ? (
-              <Grid
-                cols={['الميناء', 'السنة']}
-                rows={['الشمالي', 'الجنوبي'].map((s, i) => [
-                  <input aria-label={'الميناء ' + i} defaultValue={s} />,
-                  2024 + i,
-                ])}
-              />
+              <TableEditor key={b.page} />
             ) : r.key === 'order' ? (
-              shown.map((x, i) => (
-                <button
-                  key={x.id}
-                  onClick={() => {
-                    select(start + i)
-                    go('editor')
-                  }}
-                >
-                  {i + 1} · {x.original}
-                </button>
-              ))
+              <Layout
+                key={b.page}
+                open={(i) => {
+                  select(i)
+                  go('editor')
+                }}
+              />
             ) : r.selected_tab === 'export' ? (
-              <>
-                <Field label="صيغة الملف">
-                  <select>
-                    {[
-                      'PDF',
-                      'DOCX',
-                      'TXT',
-                      'EPUB',
-                      'ALTO',
-                      'hOCR',
-                      'JSON',
-                      'CSV',
-                    ].map((x) => (
-                      <option key={x}>{x}</option>
-                    ))}
-                  </select>
-                </Field>
-                <button onClick={() => go('preview')}>معاينة التنسيق</button>
-              </>
+              <ExportOptions total={doc.pages} copy={() => invoke('copy')} />
             ) : (
-              <>
-                <p className="specimen">{pageText}</p>
-                <button
-                  onClick={() => go(r.key === 'whole' ? 'typography' : 'whole')}
-                >
-                  {r.key === 'whole' ? 'تحرير البنية العربية' : 'الكتاب المنسّق'}
-                </button>
-              </>
+              <BookView kind={r.key} total={doc.pages} change={changePage} />
             )}
+            <button onClick={() => go('editor')}>العودة للمحرر</button>
             <small>معاينة محلية. لا تتغير النسخة الأصلية.</small>
           </section>
         </main>
@@ -692,26 +747,7 @@ export function Editor() {
                 </div>
               )}
               <div className="moreList">
-                {hidden
-                  .filter(
-                    (x) =>
-                      x !== r.key &&
-                      (review ||
-                        [
-                          'map',
-                          'undo',
-                          'redo',
-                          'find',
-                          'details',
-                          'reread',
-                          'copy',
-                          'recovery',
-                          'conflict',
-                          'original',
-                          'preview',
-                        ].includes(x)),
-                  )
-                  .map((x) => command(x, 'more'))}
+                {menu.map((x) => command(x, 'more'))}
               </div>
             </>
           ) : modal === 'settings' ? (
@@ -739,15 +775,20 @@ export function Editor() {
                   onChange={(e) => replace(e.target.value)}
                 />
               </Field>
-              <small>
-                {phrase ? pageText.split(phrase).length - 1 : 0} مطابقة حرفية في
-                الصفحة
-              </small>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={word}
+                  onChange={(e) => exact(e.target.checked)}
+                />
+                مطابقة الكلمة كاملة
+              </label>
+              <small>{matches} مطابقة حرفية في الصفحة</small>
               <button
-                disabled={!phrase || !pageText.includes(phrase)}
+                disabled={!matches}
                 onClick={() => {
                   select(
-                    rows.findIndex((_, i) => text(i).includes(phrase)),
+                    rows.findIndex((_, i) => text(i).match(match)),
                     true,
                   )
                   close()
@@ -757,12 +798,12 @@ export function Editor() {
               </button>
               <button
                 className="primary"
-                disabled={!phrase || !pageText.includes(phrase)}
+                disabled={!matches}
                 onClick={() => {
                   const next = { ...b.edits }
                   rows.forEach((x, i) => {
-                    if (text(i).includes(phrase))
-                      next[x.id] = text(i).split(phrase).join(replacement)
+                    if (text(i).match(match))
+                      next[x.id] = text(i).replace(match, () => replacement)
                   })
                   commit(next)
                   close()
@@ -772,7 +813,18 @@ export function Editor() {
               </button>
             </>
           ) : modal === 'crop' ? (
-            crop
+            <>
+              {crop}
+              <CropForm
+                key={cur.id}
+                value={text(b.index)}
+                step={(n) => select(b.index + n)}
+                apply={(value) => {
+                  edit(b.index, value)
+                  close()
+                }}
+              />
+            </>
           ) : modal === 'diff' ? (
             <>
               <p>
@@ -786,6 +838,45 @@ export function Editor() {
             <>
               <p>مسودة المتصفح · {text(b.index)}</p>
               {modal === 'conflict' && <p>مثال لنسخة أخرى · {cur.original}</p>}
+              {modal === 'recovery' ? (
+                <>
+                  <button
+                    onClick={() => {
+                      show('')
+                      go('conflict')
+                    }}
+                  >
+                    مقارنة كاملة
+                  </button>
+                  <button
+                    onClick={() => {
+                      show('')
+                      go('editor')
+                    }}
+                  >
+                    فتح الإصدار المحفوظ
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    onClick={() => {
+                      show('')
+                      go('recovery')
+                    }}
+                  >
+                    استعادة المسودة
+                  </button>
+                  <button
+                    onClick={() => {
+                      show('')
+                      go('original')
+                    }}
+                  >
+                    المخرجات الأصلية
+                  </button>
+                </>
+              )}
               <button onClick={close}>الاحتفاظ بالمسودة المحلية</button>
               <button
                 onClick={() => {
@@ -799,13 +890,39 @@ export function Editor() {
                   : 'استعادة آخر نسخة محفوظة'}
               </button>
             </>
-          ) : (
-            <textarea
-              aria-label="المعاينة"
-              rows={10}
-              value={variant(modal)}
-              readOnly
+          ) : modal === 'preview' ? (
+            <BookView
+              kind="preview"
+              total={doc.pages}
+              change={(page) => save({ page, index: 0 })}
             />
+          ) : (
+            <>
+              {modal === 'original' && (
+                <>
+                  <ExportOptions original total={doc.pages} />
+                  <div className="row wrap">
+                    {['conflict', 'recovery'].map((k) => (
+                      <button
+                        key={k}
+                        onClick={() => {
+                          show('')
+                          go(k)
+                        }}
+                      >
+                        {tools[k][0]}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+              <textarea
+                aria-label="المعاينة"
+                rows={10}
+                value={variant(modal)}
+                readOnly
+              />
+            </>
           )}
         </Modal>
       )}

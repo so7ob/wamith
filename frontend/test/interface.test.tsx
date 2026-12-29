@@ -141,3 +141,90 @@ test('standard output excludes review resources and source maps', () => {
   }
   assert.ok(!normal.includes('sourceMappingURL='))
 })
+
+import { remaining } from '../src/commands'
+import { importNotes, reviewKey } from '../src/notes'
+import { pageRange, csv } from '../src/workbook'
+import { examples } from '../src/scenarios'
+test('visible content and commands partition each editor tab', () => {
+  for (const mode of ['both', 'orig', 'text'] as const) {
+    for (const [tab, actions] of Object.entries({
+      editor: [],
+      versions: ['conflict', 'recovery', 'original'],
+      export: ['copy', 'preview', 'original'],
+      whole: ['preview'],
+      order: [],
+      table: [],
+    })) {
+      for (const n of [0, 1, 2, 3, 4]) {
+        const direct = new Set([...actions, ...bands.doc.slice(0, n)])
+        const menu = remaining(mode, tab === 'editor', tab, direct)
+        assert.ok(menu.every((id) => !direct.has(id)))
+        const expected = [
+          ...bands.doc,
+          ...bands.more,
+          ...(tab === 'editor' && mode !== 'text' ? bands.orig : []),
+          ...(tab === 'editor' && mode !== 'orig' ? bands.text : []),
+        ]
+        assert.deepEqual([...direct, ...menu].sort(), expected.sort())
+      }
+    }
+  }
+})
+test('mixed notes retain context and split by role even for a shared id, rolling back on quota', () => {
+  const notes = [0, 1, 2].map((id) => ({
+    screen: { number: '001', key: 'home', section: 'sample' },
+    number: id + 5,
+    role: { id },
+    location: { elementX: 0, elementY: 1 },
+    context: { activeTab: 'home', modelIndex: id },
+    id: 'shared',
+    comment: 'role-' + id,
+  }))
+  const raw = JSON.stringify({ format: 'wamith.review/1', notes })
+  const draft = { comment: 'keep' }
+  const seed = JSON.stringify({ draft, notes: [], originals: [] })
+  const map = new Map([[reviewKey(0), seed]])
+  let full = true
+  const store = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => {
+      if (full && k === reviewKey(2)) throw Error('full')
+      map.set(k, v)
+    },
+    removeItem: (k: string) => map.delete(k),
+  } as unknown as Storage
+  assert.throws(() => importNotes(raw, store))
+  assert.deepEqual([...map], [[reviewKey(0), seed]])
+  full = false
+  importNotes(raw, store)
+  importNotes(raw, store)
+  for (const [id, note] of notes.entries()) {
+    const value = map.get(reviewKey(id))!
+    const db = JSON.parse(value)
+    assert.deepEqual(JSON.parse(serialize(db.notes)).notes, [note])
+    assert.equal(db.originals.length, 1)
+    assert.equal(value.includes('role-' + ((id + 1) % 3)), false)
+    if (!id) assert.deepEqual(db.draft, draft)
+  }
+  const before = [...map]
+  assert.throws(() => importNotes(raw.replace('"id":2', '"id":4'), store))
+  assert.deepEqual([...map], before)
+})
+test('page selection, spreadsheet escaping and sample links', () => {
+  assert.deepEqual(pageRange('١-٣، ٣,5', 6), [1, 2, 3, 5])
+  for (const r of ['0', '1,9', '1-', '3-1', '1e2'])
+    assert.deepEqual(pageRange(r, 6), [])
+  assert.equal(csv([['=1', 'a"b']]), '\ufeff"\'=1","a""b"')
+  for (const [key, [, actions]] of Object.entries(examples)) {
+    assert.ok(routes.some((x) => x.key === key))
+    for (const action of actions.split('|')) {
+      const to = action.split('>')[1]
+      if (to)
+        assert.ok(
+          routes.some((x) => x.key === to),
+          to,
+        )
+    }
+  }
+})

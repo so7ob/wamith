@@ -29,7 +29,7 @@ import {
   Icon,
 } from './ui'
 import { Paper } from './pages'
-import { mergeNotes, serialize, type Note } from './notes'
+import { importNotes, reviewKey, serialize, type Note } from './notes'
 import './review.css'
 function Gallery() {
   const [open, show] = useState(''),
@@ -139,22 +139,74 @@ function selector(el: Element) {
   }
   return path.join('>')
 }
+function elementName(el: Element) {
+  return (
+    el.getAttribute('aria-label') ||
+    el.getAttribute('title') ||
+    el.textContent ||
+    ''
+  )
+    .trim()
+    .slice(0, 110)
+}
+function locate(n: Note) {
+  const a = n.reassigned || n.location
+  const shell = document.getElementById('shell')
+  if (!shell) return null
+  // A document from a different sample needs explicit confirmation by the reviewer.
+  if (!n.reassigned && !a.selector && n.context?.documentId != null) return null
+  if (a.selector) {
+    try {
+      const target = document.querySelector(a.selector)
+      if (
+        target &&
+        shell.contains(target) &&
+        !target.closest('details:not([open])') &&
+        (!a.tag || target.localName === a.tag) &&
+        (!a.label || elementName(target) === a.label)
+      )
+        return target
+    } catch {
+      return null
+    }
+    return null
+  }
+  const action = a.action?.replace(/^(jump|tab|main):/, '')
+  const scope =
+    a.region === 'top'
+      ? shell.querySelector('.top')
+      : shell.querySelector('main,.editor')
+  if (!scope) return null
+  const matches = [
+    ...scope.querySelectorAll('button,input,select,textarea,h1,h2,h3,a,[id]'),
+  ].filter((el) => {
+    if (
+      !el.getClientRects().length ||
+      el.closest('dialog,details:not([open])') ||
+      (a.tag && el.localName !== a.tag)
+    )
+      return false
+    if (action)
+      return ['data-command', 'data-tab', 'data-nav', 'data-control'].some(
+        (k) => el.getAttribute(k) === action,
+      )
+    if (a.elementId)
+      return el.id === a.elementId && (!a.label || elementName(el) === a.label)
+    return !!a.label && !!a.tag && elementName(el) === a.label
+  })
+  return matches.length === 1 ? matches[0] : null
+}
 function Pin({ n, edit }: { n: Note; edit: () => void }) {
   const ref = useRef<HTMLButtonElement>(null)
   useLayoutEffect(() => {
     const place = () => {
-      const pos = n.location,
-        s = pos.selector
-      let target: Element | null = null
-      try {
-        if (s) target = document.querySelector(s)
-      } catch {
-        target = null
+      const pos = n.reassigned || n.location,
+        el = locate(n)
+      if (!ref.current) return
+      if (!el) {
+        ref.current.style.visibility = 'hidden'
+        return
       }
-      const el =
-        target ||
-        document.querySelector(pos.region === 'top' ? '.top' : 'main,.editor')
-      if (!el || !ref.current) return
       const rect = el.getBoundingClientRect(),
         x = rect.left + pos.elementX * rect.width,
         y = rect.top + pos.elementY * rect.height
@@ -169,6 +221,8 @@ function Pin({ n, edit }: { n: Note; edit: () => void }) {
       })
     }
     const observer = new ResizeObserver(place)
+    const anchor = locate(n)
+    if (anchor) observer.observe(anchor)
     observer.observe(document.body)
     observer.observe(document.getElementById('shell')!)
     if (document.querySelector('main'))
@@ -202,7 +256,8 @@ function Workspace() {
     switchTo,
     notify,
   } = useApp()
-  const key = 'wamith.review.local.' + role
+  const key = reviewKey(role)
+  const [moving, move] = useState<Note | null>(null)
   const [view, show] = useState(location.hash ? '' : 'guide'),
     [q, query] = useState(''),
     [filter, by] = useState(''),
@@ -234,6 +289,7 @@ function Workspace() {
   )
   function open(v: string) {
     fail('')
+    if (v !== 'pick') move(null)
     show(v)
   }
   function edit(n: Note) {
@@ -262,17 +318,16 @@ function Workspace() {
     if (!file) return
     try {
       if (file.size > 1500000) throw Error()
-      const raw = await file.text(),
-        next = mergeNotes(raw, notes, role)
-      if (
-        save({
-          notes: next,
-          originals: db.originals.includes(raw)
-            ? db.originals
-            : [...db.originals, raw],
-        })
+      const raw = await file.text()
+      const own = importNotes(raw, localStorage).find(
+        (change) => change.id === role,
       )
-        fail('أضيفت ' + (next.length - notes.length) + ' ملاحظة')
+      if (own) update(own.next)
+      fail(
+        'أضيفت لهذا الحساب ' +
+          (own?.added || 0) +
+          ' ملاحظة. لكل دور قائمته وتصديره.',
+      )
     } catch {
       fail('تعذر الاستيراد. تحقق من الصيغة ودور الحساب. بقيت المسودة محفوظة.')
     }
@@ -282,12 +337,45 @@ function Workspace() {
     function position(e: MouseEvent) {
       e.preventDefault()
       e.stopPropagation()
-      const el = e.target as HTMLElement
+      const el =
+        (e.target as Element).closest(
+          'button,a,input,select,textarea,summary',
+        ) || (e.target as HTMLElement)
       if (el.closest('.pick,.pin,.tour')) {
         open('')
         return
       }
       const box = el.getBoundingClientRect()
+      if (
+        !box.width ||
+        !box.height ||
+        !document.getElementById('shell')?.contains(el)
+      )
+        return
+      const anchor = {
+        selector: selector(el),
+        tag: el.localName,
+        label: elementName(el),
+        region: el.closest('header') ? 'top' : 'content',
+        elementX: Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)),
+        elementY: Math.min(1, Math.max(0, (e.clientY - box.top) / box.height)),
+      }
+      if (moving) {
+        if (moving.screen.key !== r.key) return open('')
+        if (
+          save({
+            notes: notes.map((x) =>
+              x.id === moving.id ? { ...x, reassigned: anchor } : x,
+            ),
+            draft:
+              draft?.id === moving.id
+                ? { ...draft, reassigned: anchor }
+                : draft,
+          })
+        )
+          open('')
+        return
+      }
       edit({
         id: crypto.randomUUID(),
         comment: '',
@@ -298,17 +386,12 @@ function Workspace() {
         theme: prefs.dark ? 'dark' : 'light',
         createdAt: new Date().toISOString(),
         context: { tab: r.selected_tab },
-        location: {
-          selector: selector(el),
-          region: el.closest('header') ? 'top' : 'content',
-          elementX: (e.clientX - box.left) / box.width,
-          elementY: (e.clientY - box.top) / box.height,
-        },
+        location: anchor,
       })
     }
     window.addEventListener('click', position, true)
     return () => window.removeEventListener('click', position, true)
-  }, [view, r, db])
+  }, [view, r, db, moving])
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key === 'Escape' && ['guide', 'pick'].includes(view)) open('')
@@ -618,10 +701,26 @@ function Workspace() {
                         {n.screen.number} · {n.screen.title}
                       </b>
                       <span>{n.comment}</span>
+                      {n.screen.key === r.key && (
+                        <small>
+                          {locate(n)?.getClientRects().length
+                            ? 'مرتبط بالعنصر'
+                            : 'يحتاج إعادة تعيين الموضع'}
+                        </small>
+                      )}
                       <div className="row wrap">
                         <button onClick={() => edit(n)}>تحرير</button>
                         <button onClick={() => jump(n.screen.key)}>
                           الموضع
+                        </button>
+                        <button
+                          onClick={() => {
+                            go(n.screen.key)
+                            move(n)
+                            open('pick')
+                          }}
+                        >
+                          إعادة تعيين الموضع
                         </button>
                         <button
                           disabled={!!n.task}
