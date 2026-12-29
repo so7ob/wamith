@@ -1,0 +1,200 @@
+.top:has(.dock) {
+  padding-left: 282px;
+}
+.dock {
+  display: flex;
+  border: 1px solid var(--border);
+  padding: 3px;
+  border-radius: 12px;
+  position: absolute;
+  left: 16px;
+}
+.dock button {
+  border: none;
+}
+.guide {
+  position: fixed;
+  inset: 0;
+  overflow: auto;
+  background:
+    radial-gradient(ellipse at 10% 12%, var(--soft), transparent 59%),
+    var(--body);
+  z-index: 10;
+}
+.invitation {
+  width: min(1140px, 93%);
+  margin: 15px auto 45px;
+  gap: 19px;
+}
+.invitation .card .entry {
+  padding: 0;
+}
+.invitation .metrics .card {
+  min-height: 86px;
+  display: flex;
+}
+.chip {
+  color: var(--blue);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  border-radius: 25px;
+  padding: 7px 14px;
+  font-weight: 700;
+}
+.intro {
+  min-height: 338px;
+  border-radius: 23px;
+  padding: 32px 5%;
+}
+.intro h1 {
+  font-size: 39px;
+}
+.intro > .stack {
+  max-width: 55%;
+  gap: 15px;
+}
+.intro p {
+  font-size: 16px;
+  line-height: 2;
+}
+.intro p:last-child {
+  font-size: 12px;
+}
+.intro button {
+  font-size: 15px;
+  min-height: 48px;
+  padding-inline: 20px;
+}
+.intro .art {
+  left: 16%;
+  box-shadow:
+    0 0 0 46px #ffffff09,
+    0 0 0 85px #ffffff05;
+  border-radius: 100%;
+}
+.import {
+  position: relative;
+  overflow: hidden;
+}
+.import input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.pin,
+.pick,
+.tour {
+  position: fixed;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: 72px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  padding: 4px;
+  box-shadow: 0 5px 20px #183b7040;
+  border-radius: 18px;
+}
+.pin {
+  transform: translate(-50%, -50%);
+  bottom: auto;
+  background: #b73725;
+  color: white;
+  border-radius: 50%;
+  width: 34px;
+  min-height: 34px;
+}
+.pick {
+  background: #113862;
+  color: white;
+  padding: 9px 15px;
+}
+body:has(.pick) * {
+  cursor: crosshair;
+}
+@media (max-width: 1230px) {
+  .atlas span,
+  .role span {
+    display: none;
+  }
+}
+@media (max-width: 860px) {
+  .intro > .stack {
+    max-width: none;
+  }
+  .intro h1 {
+    font-size: 29px;
+  }
+  .top:has(.dock) {
+    padding-left: 12px;
+  }
+  .dock {
+    position: static;
+  }
+  .dock span {
+    display: none;
+  }
+  .dock button,
+  .role,
+  .atlas {
+    padding: 5px;
+  }
+  .invitation .metrics {
+    grid-template-columns: 1fr 1fr;
+  }
+  .intro {
+    min-height: auto;
+    padding: 23px;
+  }
+  .invitation .metrics .card {
+    padding: 10px;
+  }
+  .chip {
+    font-size: 11px;
+  }
+}
+@media (max-width: 580px) {
+  .invitation .metrics {
+    grid-template-columns: 1fr;
+  }
+  .top:has(.dock) {
+    padding: 0 4px;
+  }
+  .top .icon {
+    width: 28px;
+  }
+  .dock {
+    padding: 1px;
+  }
+  .intro button {
+    font-size: 13px;
+    padding-inline: 9px;
+  }
+}
+@media print {
+  html,
+  body,
+  #root,
+  #shell,
+  .desk,
+  main,
+  dialog {
+    overflow: visible !important;
+    height: auto !important;
+    max-height: none !important;
+  }
+  body:has(dialog) #root,
+  .top,
+  .side,
+  .bottom {
+    display: none !important;
+  }
+  dialog {
+    position: static;
+    width: auto;
+  }
+}
