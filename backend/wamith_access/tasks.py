@@ -1,0 +1,461 @@
+"""Versioned job ledger. A committed pending unit is its own durable dispatch."""
+
+import json
+from uuid import UUID
+from typing import Literal
+from fastapi import Request, Query
+from pydantic import Field, model_validator
+from wamith_data import schema as t
+from wamith_data.library import access, put
+from wamith_data.storage import lock, Store
+from .core import query as q, sha, event
+from .directory import Change
+from .roles import catalog
+from .routes import Reason
+
+Kind = Literal["read", "export", "integration", "training"]
+State = Literal[
+    "waiting", "running", "held", "partial", "failed", "cancelled", "complete"
+]
+HISTORY = {
+    "waiting": ("pending", "waiting", "queued", "في الانتظار"),
+    "running": ("running", "processing", "قيد المعالجة", "جارٍ التحويل"),
+    "complete": ("complete", "completed", "success", "مكتملة", "اكتملت", "مستوردة"),
+    "partial": ("partial", "paused", "جزئية", "متوقفة"),
+    "failed": ("failed", "failure", "فشلت", "متعثرة"),
+    "cancelled": ("cancelled", "canceled", "أُوقفت", "ملغاة"),
+}
+
+
+def historical(raw):
+    return next((s for s, values in HISTORY.items() if raw in values), "unresolved")
+
+
+def canonical(value):
+    return json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        allow_nan=False,
+    )
+
+
+class Submit(Change):
+    operation: UUID
+    kind: Kind
+    document: str | None = Field(default=None, min_length=1, max_length=80)
+    pages: list[int] = Field(default_factory=list, max_length=500)
+    model: str | None = Field(default=None, min_length=1, max_length=80)
+    profile: Literal["fast", "balanced", "quality"] = "quality"
+    steps: int = Field(default=1, ge=1, le=100)
+    priority: int = Field(default=1, ge=0, le=2)
+
+    @model_validator(mode="after")
+    def scope(self):
+        if (
+            (self.kind == "training") != (self.document is None)
+            or len(set(self.pages)) != len(self.pages)
+            or any(x < 1 or x > 2147483647 for x in self.pages)
+        ):
+            raise ValueError("scope")
+        if (
+            self.kind != "read"
+            and self.model
+            or self.kind == "training"
+            and self.pages
+            or self.kind != "training"
+            and self.steps != 1
+        ):
+            raise ValueError("type")
+        return self
+
+
+class Selection(Change):
+    ids: list[str] = Field(min_length=1, max_length=500)
+    reason: Reason | None = None
+
+
+def allowed(c, row):
+    u = q(
+        c,
+        """SELECT a.* FROM account a JOIN membership m ON m.account=a.id
+ WHERE a.org=:o AND a.id=:a AND m.enabled AND m.active FOR SHARE OF a,m""",
+        o=row.org,
+        a=row.owner,
+    ).first()
+    if not u or row.kind == "training" and u.role != "admin":
+        raise PermissionError()
+    if row.document:
+        access(c, u.id, row.document, edit=True)
+    if row.model and not any(x["id"] == row.model for x in catalog(c, u)):
+        raise PermissionError()
+    return u
+
+
+def log(c, row, code, trace, unit=None):
+    q(
+        c,
+        """INSERT INTO task_event(task,attempt,code,trace,unit,generation,worker)
+ VALUES(:t,:n,:code,:trace,:u,:g,:w)""",
+        t=row.id,
+        n=row.attempt,
+        code=code,
+        trace=trace,
+        u=unit.id if unit else None,
+        g=unit.generation if unit else None,
+        w=unit.worker if unit else None,
+    )
+
+
+def row_for(c, key, locked=False):
+    return q(
+        c, "SELECT * FROM task WHERE id=:k" + (" FOR UPDATE" if locked else ""), k=key
+    ).first()
+
+
+def checked(c, u, key, reason=None, write=False):
+    row = row_for(c, key, write)
+    if (
+        not row
+        or row.org != u.org
+        or (row.owner != u.id and (u.role != "admin" or not reason or write))
+        or reason
+        and u.role != "admin"
+    ):
+        raise PermissionError()
+    allowed(c, row)
+    return row
+
+
+def attempt(c, row, previous=None):
+    uid = t.uid()
+    q(
+        c,
+        "INSERT INTO task_attempt(id,task,ordinal,previous,state,reason) VALUES(:i,:t,:n,:p,'waiting','queue')",
+        i=uid,
+        t=row.id,
+        n=row.attempt,
+        p=previous,
+    )
+    if row.legacy:
+        put(
+            c,
+            t.attempt,
+            id=uid,
+            org=row.org,
+            document=row.document,
+            job=row.id,
+            ordinal=row.attempt,
+            state="pending",
+        )
+
+
+def create(c, u, body, trace):
+    operation = str(body.operation)
+    lock(c, "task/" + u.id + "/" + operation)
+    fingerprint = sha(canonical(body.model_dump(mode="json")))
+    existing = q(
+        c, "SELECT * FROM task WHERE owner=:a AND operation=:k", a=u.id, k=operation
+    ).first()
+    if existing:
+        if existing.fingerprint != fingerprint:
+            raise ValueError("operation conflict")
+        allowed(c, existing)
+        return existing
+    if body.priority > 1 and u.role != "admin":
+        raise PermissionError()
+    key = t.uid()
+    settings = dict(profile=body.profile)
+    model = legacy = None
+    if body.kind == "training":
+        if u.role != "admin":
+            raise PermissionError()
+        settings["adapter"] = "linear-calibration/1"
+        work = [(i + 1, None, {"step": i + 1}) for i in range(body.steps)]
+    else:
+        doc = access(c, u.id, body.document, edit=True)
+        settings.update(
+            source=doc.original,
+            document_version=q(
+                c,
+                "SELECT digest FROM artifact WHERE id=:a AND owner=:u",
+                a=doc.original,
+                u=u.id,
+            )
+            .one()
+            .digest,
+        )
+        pages = q(
+            c,
+            """SELECT p.id,p.number,p.image,a.digest,
+      (SELECT id FROM revision WHERE page=p.id ORDER BY saved_at DESC NULLS LAST,id DESC LIMIT 1) AS revision
+      FROM page p LEFT JOIN artifact a ON p.image=a.id AND a.owner=:u AND a.bucket='pages'
+      WHERE p.document=:d AND (cardinality(CAST(:pages AS int[]))=0 OR p.number=ANY(CAST(:pages AS int[])))
+      ORDER BY array_position(CAST(:pages AS int[]),p.number),p.number""",
+            u=u.id,
+            d=doc.id,
+            pages=body.pages,
+        ).all()
+        if not 1 <= len(pages) <= 500 or body.pages and len(body.pages) != len(pages):
+            raise ValueError("invalid scope")
+        settings["scope"] = [p.number for p in pages]
+        if body.kind == "read":
+            entry = next(
+                (
+                    x
+                    for x in catalog(c, u)
+                    if (x["id"] == body.model if body.model else x["preferred"])
+                ),
+                None,
+            )
+            if not entry:
+                raise PermissionError()
+            model = entry["id"]
+            binding = q(
+                c,
+                "SELECT a.digest,b.format FROM weight_binding b JOIN artifact a ON a.id=b.artifact WHERE b.model=:m",
+                m=model,
+            ).one()
+            if binding.format != "onnx" or any(not p.digest for p in pages):
+                raise ValueError("unavailable processing resource")
+            settings.update(model_version=entry["version"], model_digest=binding.digest)
+            legacy = put(
+                c,
+                t.job,
+                id=key,
+                org=u.org,
+                document=doc.id,
+                model=model,
+                state="pending",
+                token="task/" + key,
+            )
+            work = [
+                (p.number, p.id, dict(source=p.image, digest=p.digest)) for p in pages
+            ]
+        else:
+            work = [
+                (
+                    1,
+                    None,
+                    dict(
+                        pages=[
+                            dict(id=p.id, number=p.number, revision=p.revision)
+                            for p in pages
+                        ]
+                    ),
+                )
+            ]
+    settings["digest"] = sha(canonical(settings))
+    q(
+        c,
+        """INSERT INTO task(id,org,owner,kind,document,model,legacy,operation,fingerprint,settings,journey,priority,state)
+ VALUES(:id,:o,:a,:k,:d,:m,:l,:op,:f,CAST(:s AS jsonb),:j,:p,'waiting')""",
+        id=key,
+        o=u.org,
+        a=u.id,
+        k=body.kind,
+        d=body.document,
+        m=model,
+        l=legacy,
+        op=operation,
+        f=fingerprint,
+        s=canonical(settings),
+        j=t.uid(),
+        p=body.priority,
+    )
+    row = row_for(c, key)
+    attempt(c, row)
+    for index, (number, page, seed) in enumerate(work):
+        uid = t.uid()
+        q(
+            c,
+            """INSERT INTO task_unit(id,task,position,number,page,seed)
+    VALUES(:i,:t,:p,:n,:page,CAST(:s AS jsonb))""",
+            i=uid,
+            t=key,
+            p=index,
+            n=number,
+            page=page,
+            s=canonical(seed),
+        )
+        if legacy:
+            put(
+                c,
+                t.unit,
+                id=uid,
+                org=u.org,
+                document=doc.id,
+                job=key,
+                page=page,
+                state="pending",
+            )
+    log(c, row, "accepted", trace)
+    return row
+
+
+def brief(c, row):
+    stats = q(
+        c,
+        """SELECT count(*) AS total,count(*) FILTER (WHERE state='complete') AS done,
+ count(*) FILTER (WHERE state='failed') AS failed,max(worker) FILTER (WHERE state='leased') AS worker
+ FROM task_unit WHERE task=:k""",
+        k=row.id,
+    ).one()
+    labels = q(
+        c,
+        """SELECT a.label,coalesce(d.title,'') AS title FROM account a LEFT JOIN document d ON d.id=:d WHERE a.id=:a""",
+        d=row.document,
+        a=row.owner,
+    ).one()
+    return {
+        **{
+            k: v
+            for k, v in row.items()
+            if k not in ("operation", "fingerprint", "legacy")
+        },
+        **stats,
+        **labels,
+    }
+
+
+def details(c, row, after=0):
+    out = brief(c, row)
+    out["units"] = q(
+        c,
+        "SELECT id,number,page,state,generation,worker,heartbeat,lease_until,acquired,committed,digest,attempt,error FROM task_unit WHERE task=:k ORDER BY position",
+        k=row.id,
+    ).all()
+    out["attempts"] = q(
+        c, "SELECT * FROM task_attempt WHERE task=:k ORDER BY ordinal", k=row.id
+    ).all()
+    out["events"] = q(
+        c,
+        "SELECT * FROM task_event WHERE task=:k AND id>:n ORDER BY id",
+        k=row.id,
+        n=after,
+    ).all()
+    out["context"] = dict(
+        task=row.id,
+        attempt=out["attempts"][-1].id,
+        journey=row.journey,
+        document=row.document,
+    )
+    return out
+
+
+def list_tasks(c, u, reason, term, kind, state, sort, desc, offset, limit):
+    if reason and u.role != "admin":
+        raise PermissionError()
+    rows = q(
+        c,
+        """SELECT t.* FROM task t JOIN account a ON t.owner=a.id LEFT JOIN document d ON t.document=d.id
+ WHERE t.org=:o AND (:all OR t.owner=:u) AND (:kind='' OR t.kind=:kind)
+ AND strpos(lower(concat_ws(' ',t.id,t.journey,d.title,a.label,t.kind,t.state)),lower(:term))>0""",
+        o=u.org,
+        u=u.id,
+        all=bool(reason),
+        kind=kind or "",
+        term=term.strip(),
+    ).all()
+    visible = []
+    for row in rows:
+        try:
+            allowed(c, row)
+        except PermissionError:
+            continue
+        visible.append(brief(c, row))
+    counts = {s: sum(x["state"] == s for x in visible) for s in State.__args__}
+    filtered = [x for x in visible if not state or x["state"] == state]
+    filtered.sort(key=lambda x: (x[sort], x["id"]), reverse=desc)
+    return dict(
+        counts=counts, total=len(filtered), items=filtered[offset : offset + limit]
+    )
+
+
+def register(api, actor):
+    def context(r, action, key="tasks", reason=None):
+        u = actor(r)
+        event(
+            r.state.c, u.id, "task." + action, key, r.state.trace, reason=reason or ""
+        )
+        return r.state.c, u
+
+    @api.post("/tasks")
+    def submit(r: Request, body: Submit):
+        """One operation UUID per intended job. Repeating it returns the pinned job."""
+        c, u = context(r, "create")
+        row = create(c, u, body, r.state.trace)
+        return dict(id=row.id, journey=row.journey)
+
+    @api.get("/tasks")
+    def tasks(
+        r: Request,
+        reason: Reason | None = None,
+        q: str = Query("", max_length=160),
+        kind: Kind | None = None,
+        state: State | None = None,
+        sort: Literal["created", "title", "state", "total", "priority"] = "created",
+        desc: bool = True,
+        offset: int = Query(0, ge=0),
+        limit: int = Query(20, ge=1, le=100),
+    ):
+        """Personal list by default. Administrative inspection requires a purpose."""
+        c, u = context(r, "list", reason=reason)
+        return list_tasks(c, u, reason, q, kind, state, sort, desc, offset, limit)
+
+    @api.get("/tasks/history")
+    def history(r: Request):
+        """Historical jobs are read-only and never become pending work implicitly."""
+        c, u = context(r, "history")
+        return [
+            dict(
+                id=x.id,
+                document=x.document,
+                raw=x.state,
+                state=historical(x.state),
+                source=x.source,
+            )
+            for x in q(
+                c,
+                """SELECT j.id,j.document,j.state,'job' AS source FROM job j
+    JOIN document d ON d.id=j.document WHERE d.org=:o AND d.owner=:a AND NOT d.deleted AND NOT EXISTS(SELECT FROM task t WHERE t.legacy=j.id)
+    UNION ALL SELECT id,document,status,'api_request' FROM api_request WHERE org=:o AND owner=:a""",
+                o=u.org,
+                a=u.id,
+            )
+        ]
+
+    @api.post("/tasks/export")
+    def export_tasks(r: Request, body: Selection):
+        """All selected records must be authorized, even across pages."""
+        c, u = context(r, "export", reason=body.reason)
+        return [
+            brief(c, checked(c, u, key, body.reason)) for key in dict.fromkeys(body.ids)
+        ]
+
+    @api.get("/tasks/{key}")
+    def task(
+        r: Request, key: UUID, reason: Reason | None = None, after: int = Query(0, ge=0)
+    ):
+        """Authoritative progress, page or step states, attempts and ordered events after a cursor."""
+        c, u = context(r, "view", str(key), reason)
+        return details(c, checked(c, u, str(key), reason), after)
+
+    @api.get("/tasks/{key}/results/{unit}")
+    def result(r: Request, key: UUID, unit: UUID, reason: Reason | None = None):
+        """Recheck ownership and model access. Only committed results are readable."""
+        c, u = context(r, "result", str(key), reason)
+        row = checked(c, u, str(key), reason)
+        item = q(
+            c,
+            """SELECT a.* FROM task_unit n JOIN artifact a ON n.result=a.id AND n.digest=a.digest
+    WHERE n.task=:k AND n.id=:id AND n.state='complete' AND a.org=:o AND a.owner=:a AND a.bucket='results'""",
+            k=row.id,
+            id=str(unit),
+            o=row.org,
+            a=row.owner,
+        ).first()
+        if not item:
+            raise PermissionError()
+        return json.loads(Store().read(item))

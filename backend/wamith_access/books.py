@@ -206,6 +206,9 @@ class Library:
             self.c, "SELECT id FROM job WHERE id=:j AND document=:d", j=job, d=key
         ).first():
             raise PermissionError()
+        if query(self.c, "SELECT id FROM task WHERE legacy=:j", j=job).first():
+            from .tasks import checked
+            checked(self.c, self.user, job, reason)
         data = results(self.c, Store(), self.user.id, job, reason)
         self.audit("results.read", key, reason)
         return {n: body.decode() for n, body in data.items()}

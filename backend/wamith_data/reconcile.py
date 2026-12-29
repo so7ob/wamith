@@ -26,6 +26,7 @@ def snapshot(c, store):
             "connector_preview",
         },
         "006": {"identity_review", "org_branch"},
+        "011": {"task", "task_unit", "task_attempt", "task_event"},
         "007": {"model_grant", "local_delegation"},
     }
     expected = allowed.copy()
@@ -37,8 +38,18 @@ def snapshot(c, store):
     for name in sorted(allowed):
         h = sha256()
         count = 0
+        # An unknown historical timestamp must retain the original R03 digest.
+        expr = "to_jsonb(r)"
+        if name == "revision" and revision >= "010":
+            expr = "CASE WHEN saved_at IS NULL THEN to_jsonb(r)-'saved_at' ELSE to_jsonb(r) END"
         for row in c.execute(
-            text('SELECT to_jsonb(r)::text AS body FROM "' + name + '" AS r ORDER BY 1')
+            text(
+                "SELECT ("
+                + expr
+                + ')::text AS body FROM "'
+                + name
+                + '" AS r ORDER BY 1'
+            )
         ):
             h.update(row.body.encode() + b"\n")
             count += 1

@@ -1,6 +1,6 @@
 """Durable page work for local workers. Corrections never share a result slot."""
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from . import schema as t
 from .library import access, put
@@ -8,6 +8,10 @@ from .library import access, put
 
 def resume(c, store, actor, job_id, process, limit=None):
     job = c.execute(select(t.job).where(t.job.c.id == job_id).with_for_update()).one()
+    if c.scalar(text("SELECT to_regclass('task') IS NOT NULL")) and c.scalar(
+        text("SELECT EXISTS(SELECT FROM task WHERE legacy=:j)"), {"j": job_id}
+    ):
+        raise ValueError("Use the durable task dispatcher")
     doc = access(c, actor, job.document, edit=True)
     if job.state == "cancelled":
         raise ValueError("cancelled")
