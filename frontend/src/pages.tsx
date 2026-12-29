@@ -1,3 +1,4 @@
+import { jobs, progress, units, extent, rangeLabel } from './jobs'
 import { useState, useLayoutEffect } from 'react'
 import {
   Plus,
@@ -24,7 +25,6 @@ import {
   sampleLines,
   models,
   comparePage,
-  jobs,
   selectDoc,
   initialList,
 } from './data'
@@ -90,9 +90,12 @@ function Home() {
           </span>
           <h1>{f.title}</h1>
           <span>
-            توقفت عند الصفحة {a.book.page} من {f.pages} · {f.folder}
+            {f.kind === 'DOCX'
+              ? extent(f)
+              : 'توقفت عند الصفحة ' + a.book.page + ' من ' + f.pages}{' '}
+            · {f.folder}
           </span>
-          <Progress n={(100 * a.book.page) / f.pages} />
+          <Progress n={(100 * a.book.page) / units(f)} />
           <div className="row wrap">
             <button
               onClick={() => {
@@ -118,7 +121,10 @@ function Home() {
       <Metrics
         items={[
           ['المستندات', a.files.length],
-          ['صفحة في المكتبة', a.files.reduce((s, d) => s + d.pages, 0)],
+          [
+            'صفحة في المكتبة',
+            a.files.reduce((s, d) => s + (d.kind === 'DOCX' ? 0 : d.pages), 0),
+          ],
           ['مهام نشطة', 4],
           ['نقاط مكتسبة', 40],
         ]}
@@ -155,15 +161,18 @@ function Home() {
                 متابعة
               </button>
             </div>
-            {jobs.slice(0, 2).map(([k, s, , n], i) => (
-              <div key={k}>
-                <div className="between">
-                  {a.files[i].title}
-                  <small>{n ? n + '%' : s}</small>
+            {jobs
+              .slice(0, 2)
+              .map((job) => progress(a, job))
+              .map(({ key: k, status: s, percent: n, title }) => (
+                <div key={k}>
+                  <div className="between">
+                    {title}
+                    <small>{n ? n + '%' : s}</small>
+                  </div>
+                  <Progress n={n} />
                 </div>
-                <Progress n={n} />
-              </div>
-            ))}
+              ))}
           </section>
           <section className="card">
             <div className="between">
@@ -297,7 +306,7 @@ function Library() {
     )
   if (l.sort === 'title')
     items.sort((x, y) => x.title.localeCompare(y.title, 'ar'))
-  if (l.sort === 'pages') items.sort((x, y) => y.pages - x.pages)
+  if (l.sort === 'pages') items.sort((x, y) => units(y) - units(x))
   const size = 18,
     page = Math.min(l.page, Math.max(1, Math.ceil(items.length / size))),
     cards = l.cards || k === 'tiles'
@@ -338,7 +347,7 @@ function Library() {
       <div className="card stack">
         <h2>{r.title}</h2>
         <p>
-          {d.title} · {d.pages} صفحة
+          {d.title} · {extent(d)}
         </p>
         {k === 'details' ? (
           <Field label="العنوان">
@@ -450,7 +459,9 @@ function Library() {
             </span>
             {a.prefs.columns && (
               <>
-                <span className="optional">{f.pages}</span>
+                <span className="optional">
+                  {f.kind === 'DOCX' ? '—' : f.pages}
+                </span>
                 <span className="optional">منذ {i + 1} ساعة</span>
               </>
             )}
@@ -654,7 +665,7 @@ function Upload() {
         <h3>
           {file.title} · {file.kind}
         </h3>
-        <p>{file.pages} صفحة · عينة محلية</p>
+        <p>{extent(file)} · عينة محلية</p>
         {k === 'mixed' && <p>الصفحة 1 نصية والصفحة 2 مصوّرة</p>}
         {k === 'area' && (
           <Field label="عرض منطقة القراءة">
@@ -787,42 +798,121 @@ function Compare() {
 }
 function Jobs() {
   const { r, a, set, go } = useApp()
-  const job =
-    r.key === 'pages' &&
-    ['task', 'processing', 'failDetail', 'partDetail'].includes(a.jobOrigin)
-      ? jobs[a.job]
-      : jobs.find((j) => j[2] === r.key && j[2] !== 'task') || jobs[a.job]
-  const total = 24,
-    completed = Math.round((total * job[3]) / 100)
-  if (!r.is_tab)
+
+  const [message, show] = useState('')
+  const [number, pick] = useState(1)
+  const id = new URLSearchParams(location.hash.split('?')[1]).get('job')
+  const selection = jobs.find((j) =>
+    id
+      ? j.id === id && (r.key === 'pages' || j.detail === r.key)
+      : j.detail === r.key,
+  )
+  if (!r.is_tab) {
+    if (!selection)
+      return (
+        <p role="alert">
+          تعذر تحديد المهمة{' '}
+          <button onClick={() => go('jobs')}>العودة إلى المهام</button>
+        </p>
+      )
+    const job = progress(a, selection)
+    const plan = (retry: boolean, requested = job.left) => {
+      const chosen = requested.filter((i) => job.left.includes(i))
+      if (!chosen.length) return show('لا وحدات متبقية لهذا الاختيار')
+      const before = a.queue?.[job.id] || []
+      const queued = [...new Set([...before, ...chosen])].filter((i) =>
+        job.left.includes(i),
+      )
+      set({ queue: { ...a.queue, [job.id]: queued } })
+      show(
+        'معاينة ' +
+          (retry ? 'إعادة محاولة' : 'استئناف') +
+          ' ' +
+          rangeLabel(queued) +
+          ' من أصل ' +
+          job.total +
+          ' · دون تكرار',
+      )
+    }
     return (
-      <div className="two wide">
+      <div
+        className="two wide"
+        data-job={job.id}
+        data-document={job.documentId}
+      >
         <div className="card stack">
           <h2>{r.title}</h2>
           <p>
-            WMD-{301 + jobs.indexOf(job)} · {job[1]} · {job[3]}%
+            {job.id} · {job.status} · {job.percent}%
           </p>
-          <Progress n={job[3]} />
+          <Progress n={job.percent} />
+          {job.retry && <p>تعذرت قراءة الصورة. راجع جودة المصدر.</p>}
           <p>
-            {r.key === 'failDetail'
-              ? 'تعذرت قراءة الصورة. راجع جودة المصدر.'
-              : r.key === 'partDetail'
-                ? `اكتملت ${completed} من ${total} صفحة. المتبقي ${total - completed} صفحات.`
-                : 'تفاصيل سير المعالجة التمثيلية'}
+            {job.total
+              ? 'اكتملت ' +
+                job.completed +
+                ' من ' +
+                job.total +
+                ' ' +
+                job.unit +
+                ' · المتبقي ' +
+                job.left.length
+              : 'لا وحدات قابلة للمعالجة. راجع المرجع والنطاق.'}
           </p>
           <div className="pagesMap">
-            {Array.from({ length: total }, (_, i) => (
-              <span className={i < completed ? 'badge' : 'warning'} key={i}>
-                {i + 1} {i < completed ? '✓' : '·'}
+            {job.pages.map((i) => (
+              <span
+                key={i}
+                data-unit={job.documentId + '-' + i}
+                className={job.done.has(i) ? 'badge' : 'warning'}
+              >
+                {i} {job.done.has(i) ? '✓' : '·'}
               </span>
             ))}
           </div>
+          {job.resume && (
+            <button onClick={() => plan(false)}>استئناف المتبقي</button>
+          )}
+          {job.retry && (
+            <button onClick={() => plan(true)}>إعادة محاولة المتعثر</button>
+          )}
+          {r.key === 'pages' && job.total > 0 && (
+            <>
+              <Field label="الصفحة">
+                <select value={number} onChange={(e) => pick(+e.target.value)}>
+                  {job.pages.map((i) => (
+                    <option key={i}>{i}</option>
+                  ))}
+                </select>
+              </Field>
+              <button
+                onClick={() =>
+                  show(
+                    job.unit +
+                      ' ' +
+                      number +
+                      ' · ' +
+                      (job.done.has(number) ? 'مكتملة' : job.status),
+                  )
+                }
+              >
+                تفاصيل الصفحة
+              </button>
+              <button
+                disabled={!job.retry || job.done.has(number)}
+                onClick={() => plan(true, [number])}
+              >
+                إعادة محاولة الصفحة
+              </button>
+            </>
+          )}
+          {message && <output role="status">{message}</output>}
           <button
             onClick={() =>
               go(
-                jobs[a.job]?.[2] === r.key && a.jobOrigin
+                a.job === jobs.indexOf(selection) && a.jobOrigin
                   ? a.jobOrigin
-                  : r.selected_tab,
+                  : job.key,
               )
             }
           >
@@ -831,17 +921,18 @@ function Jobs() {
         </div>
         <section className="card stack">
           <h2>ملخص المهمة</h2>
-          <p>{a.files[jobs.indexOf(job)].title}</p>
+          <p>{job.title}</p>
+          {job.doc && (
+            <p>
+              {job.doc.kind} · {extent(job.doc)}
+            </p>
+          )}
           <p>
-            {job[1]} · عينة من {total} صفحة
+            {job.status} · عينة من {job.total} {job.unit} ·{' '}
+            {rangeLabel(job.pages)}
           </p>
           {r.key !== 'pages' && (
-            <button
-              onClick={() => {
-                set({ job: jobs.indexOf(job), jobOrigin: r.key })
-                go('pages')
-              }}
-            >
+            <button onClick={() => go('pages?job=' + job.id)}>
               تقدّم كل صفحة
             </button>
           )}
@@ -850,6 +941,7 @@ function Jobs() {
         </section>
       </div>
     )
+  }
   return (
     <div className="stack">
       <div className="between">
@@ -866,26 +958,31 @@ function Jobs() {
       </div>
       <Grid
         cols={['المستند', 'الحالة', 'التقدم', 'الإجراءات']}
-        rows={jobs.flatMap(([key, status, detail, n], i) =>
-          (r.key !== 'jobs' && key !== r.key) ||
-          !a.files[i].title.includes(a.jobQuery)
-            ? []
-            : [
-                [
-                  a.files[i].title,
-                  <span className="badge">{status}</span>,
-                  <Progress n={n} />,
-                  <button
-                    onClick={() => {
-                      set({ job: i, jobOrigin: r.key })
-                      go(detail)
-                    }}
-                  >
-                    التفاصيل
-                  </button>,
-                ],
-              ],
-        )}
+        rows={jobs
+          .map((job) => progress(a, job))
+          .flatMap(
+            ({ key, status, detail, percent: n, title, id, total, unit }, i) =>
+              (r.key !== 'jobs' && key !== r.key) ||
+              !(title + ' ' + id).includes(a.jobQuery)
+                ? []
+                : [
+                    [
+                      <span>
+                        {title} · {id} · {total} {unit}
+                      </span>,
+                      <span className="badge">{status}</span>,
+                      <Progress n={n} />,
+                      <button
+                        onClick={() => {
+                          set({ job: i, jobOrigin: r.key })
+                          go(detail + '?job=' + id)
+                        }}
+                      >
+                        التفاصيل
+                      </button>,
+                    ],
+                  ],
+          )}
       />
     </div>
   )
@@ -894,7 +991,13 @@ function Help() {
   const { r, a, set, go } = useApp(),
     [title, change] = useState(''),
     [body, describe] = useState(''),
-    [job, choose] = useState('')
+    [attachment, attach] = useState(''),
+    [job, choose] = useState(() => {
+      const id = new URLSearchParams(location.hash.split('?')[1]).get('job')
+      const idx = jobs.findIndex((j) => j.id === id)
+      return idx < 0 ? '' : String(idx)
+    })
+  const [topic, search] = useState('')
   const info = a.ticketInfo?.[a.ticket] || {
     job: '0',
     closed: false,
@@ -904,6 +1007,69 @@ function Help() {
     return (
       <div className="card stack">
         <h2>كيف يمكننا مساعدتك؟</h2>
+        <Field label="البحث عن مشكلة">
+          <input
+            type="search"
+            value={topic}
+            onChange={(e) => search(e.target.value)}
+          />
+        </Field>
+        {[
+          [
+            'توقّف التحويل قبل اكتمال الصفحات',
+            'راجع تقدم المهمة ثم استأنف ما تبقى.',
+            'jobs',
+            'مهامي',
+          ],
+          [
+            'الملف لا يُفتح أو فشل رفعه',
+            'تحقق من نوع الملف ثم أعد اختياره.',
+            'upload',
+            'رفع ملف',
+          ],
+          [
+            'ترتيب الأعمدة أو الحواشي',
+            'حرّك الأسطر ثم اعتمد الترتيب.',
+            'order',
+            'ترتيب الأسطر',
+          ],
+          [
+            'اختفت تعديلات بعد انقطاع الجلسة',
+            'قارن المسودة بالنسخة المحفوظة.',
+            'recovery',
+            'استعادة المسودة',
+          ],
+          [
+            'النقاط لم تظهر بعد التصحيح',
+            'راجع حالة التصحيح.',
+            'mine',
+            'تصحيحاتي',
+          ],
+          [
+            'المبلغ أو حالة الصرف غير صحيحين',
+            'راجع الكشف ثم افتح طلب مساعدة.',
+            'payslip',
+            'المستحقات',
+          ],
+        ]
+          .filter((row) => row.join(' ').includes(topic))
+          .map(([label, body, key, action]) => (
+            <details key={key} data-topic={key}>
+              <summary>{label}</summary>
+              <p>{body}</p>
+              <button onClick={() => go(key)}>{action}</button>
+            </details>
+          ))}
+        {[jobs[3], jobs[4]].map((job) => (
+          <div className="row wrap" key={job.id}>
+            <button onClick={() => go(job.detail + '?job=' + job.id)}>
+              {job.id} · {progress(a, job).title}
+            </button>
+            <button onClick={() => go('newTicket?job=' + job.id)}>
+              الإبلاغ عن المشكلة
+            </button>
+          </div>
+        ))}
         <details>
           <summary>توقفت المعالجة</summary>افتح مهام المعالجة ثم تفاصيل المهمة
           المتعثرة.
@@ -924,7 +1090,7 @@ function Help() {
           set({
             ticketInfo: {
               ...a.ticketInfo,
-              [a.tickets.length]: { body, job, closed: false },
+              [a.tickets.length]: { body, job, attachment, closed: false },
             },
             tickets: [...a.tickets, title.trim()],
             ticket: a.tickets.length,
@@ -942,7 +1108,7 @@ function Help() {
             <option value="">طلب عام</option>
             {jobs.map((j, i) => (
               <option value={i} key={i}>
-                WMD-{301 + i} · {j[1]}
+                {j.id} · {j.status}
               </option>
             ))}
           </select>
@@ -961,6 +1127,13 @@ function Help() {
             value={title}
             onChange={(e) => change(e.target.value)}
           />
+        </Field>
+        <Field label="مرفق تجريبي">
+          <select value={attachment} onChange={(e) => attach(e.target.value)}>
+            <option value="">بلا مرفق</option>
+            <option>sample.png</option>
+            <option>sample.pdf</option>
+          </select>
         </Field>
         <small>استخدم بيانات مصطنعة فقط</small>
         <div className="row">
@@ -981,11 +1154,13 @@ function Help() {
           HD-{24 + a.ticket} · {info.closed ? 'مغلق' : 'قيد المراجعة'}
         </p>
         <p>{info.body}</p>
+        {info.attachment && <p>{info.attachment}</p>}
         {info.job && (
           <button
             onClick={() => {
               set({ job: +info.job, jobOrigin: 'jobs' })
-              go(jobs[+info.job][2])
+              const linked = jobs[+info.job]
+              go(linked.detail + '?job=' + linked.id)
             }}
           >
             فتح المهمة
@@ -1038,9 +1213,9 @@ function Help() {
 function Profile() {
   const { r, a, set, go } = useApp()
   const events = [
-    ['اكتمل تحويل المستند', 'jobs'],
+    ['اكتمل تحويل المستند', 'pages?job=WMD-303'],
     ['مادة جديدة مسندة إليك', 'assigned'],
-    ['تعذر إتمام كل الصفحات', 'partDetail'],
+    ['تعذر إتمام كل الصفحات', 'partDetail?job=WMD-305'],
   ]
   if (r.key === 'alerts')
     return (
@@ -1056,7 +1231,11 @@ function Profile() {
             <Entry
               key={key}
               name={name}
-              hint={a.files[i].title}
+              hint={
+                i === 1
+                  ? 'عينة إسناد'
+                  : progress(a, jobs[i === 0 ? 2 : 4]).title
+              }
               action={() => go(key)}
             />
           ))}

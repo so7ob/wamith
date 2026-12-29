@@ -14,6 +14,7 @@ import type { Route } from './routes'
 export type Session = {
   a: Account
   r: Route
+  persist: (data: Partial<Account>) => boolean
   set: (data: Partial<Account>) => void
   pref: (data: Partial<Prefs>) => void
   go: (key: string) => void

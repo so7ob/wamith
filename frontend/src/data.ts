@@ -67,14 +67,6 @@ export function samples(role: number) {
     archive: i === 43,
   }))
 }
-export const jobs = [
-  ['running', 'قيد المعالجة', 'processing', 68],
-  ['waiting', 'في الانتظار', 'task', 0],
-  ['completed', 'مكتملة', 'pages', 100],
-  ['failure', 'متعثرة', 'failDetail', 22],
-  ['partial', 'جزئية', 'partDetail', 75],
-  ['cancelled', 'ملغاة', 'task', 10],
-] as const
 export const models = ['وميض العام', 'وميض للكتب']
 export function comparePage(
   role: number,
@@ -111,6 +103,8 @@ export const initialBook = {
   index: 2,
   edits: {} as Record<string, string>,
   workbook: undefined as import('./workbook').Workbook | undefined,
+  revisions: [] as import('./revisions').Revision[],
+  approved: {} as Record<number, Record<string, string>>,
   versions: [] as Record<string, string>[],
   done: [] as number[],
   sent: [] as string[],
@@ -122,7 +116,7 @@ export function account(role: number) {
     prefs: defaults,
     files: samples(role),
     list: initialList,
-    book: initialBook,
+    book: { ...initialBook, id: 'demo-' + role + '-0' },
     books: {} as Record<string, typeof initialBook>,
     available: true,
     compare: comparePage(role, 1),
@@ -130,6 +124,12 @@ export function account(role: number) {
     seen: false,
     jobOrigin: '',
     job: 0,
+    queue: {} as Record<string, number[]>,
+    rate: 2,
+    statement: undefined as
+      undefined | { title: string; rate: number; from: string; to: string },
+    payment: undefined as
+      undefined | { reference: string; date: string; amount: number },
     jobQuery: '',
     ticket: 0,
     caseClosed: false,
@@ -137,7 +137,7 @@ export function account(role: number) {
     training: { state: 'قيد العرض', point: 0 },
     ticketInfo: {} as Record<
       number,
-      { body: string; job: string; closed: boolean }
+      { body: string; attachment?: string; job: string; closed: boolean }
     >,
     tickets: ['استفسار عن قراءة صفحة'],
     origin: 'library',

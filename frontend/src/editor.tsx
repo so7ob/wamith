@@ -1,3 +1,5 @@
+import { revise } from './revisions'
+import { units } from './jobs'
 import {
   useEffect,
   useLayoutEffect,
@@ -78,7 +80,7 @@ function useMeasure() {
   return [ref, width] as const
 }
 export function Editor() {
-  const { a, pref, set, go, notify, r } = useApp(),
+  const { a, persist, pref, set, go, notify, r } = useApp(),
     { book: b, prefs: p } = a
   const doc = a.files.find((f) => f.id === b.id) || a.files[0]
   const save = (patch: Partial<typeof b>) => set({ book: { ...b, ...patch } })
@@ -173,8 +175,8 @@ export function Editor() {
         break
       }
       case 'save':
-        save({ saved: 'مسودة محفوظة محليًا' })
-        notify('حُفظت مسودة العينة')
+        if (persist({ book: { ...b, saved: 'مسودة محفوظة محليًا' } }))
+          notify('حُفظت مسودة العينة')
         break
       case 'even':
         split(50)
@@ -288,11 +290,24 @@ export function Editor() {
       a.style.height = '1px'
       a.style.height = a.scrollHeight + 'px'
     })
+    const pairs = el.querySelectorAll<HTMLElement>('[data-ref]')
+    pairs.forEach((t) => {
+      t.style.minHeight = ''
+    })
+    if (p.sync && p.mode === 'both' && innerWidth > 700 && angle === 0) {
+      for (const line of shown) {
+        const pair = [...pairs].filter((t) => t.dataset.ref === line.id)
+        const h = Math.max(...pair.map((t) => t.offsetHeight))
+        pair.forEach((t) => {
+          t.style.minHeight = h + 'px'
+        })
+      }
+    }
     el.querySelectorAll<HTMLElement>('[data-active=true]').forEach((t) => {
       if (p.sync || t.contains(document.activeElement))
         t.scrollIntoView({ block: 'nearest', inline: 'nearest' })
     })
-  }, [b, p, w1, w2, r])
+  }, [b, p, w1, w2, r, angle, zoom])
   const scrolling = useRef(false)
   function synchronize(source: HTMLElement) {
     if (scrolling.current || !p.sync || p.mode !== 'both' || innerWidth <= 700)
@@ -342,10 +357,16 @@ export function Editor() {
     show('')
     if (!r.is_tab) go(r.selected_tab)
   }
-  function version() {
-    if (JSON.stringify(b.versions.at(-1)) !== JSON.stringify(b.edits))
-      save({ versions: [...b.versions, b.edits], saved: 'نسخة محلية' })
-    else notify('هذه النسخة محفوظة بالفعل')
+  function version(restore = false) {
+    const next = revise(b, restore ? choice : undefined)
+    if (!next) return notify('هذه النسخة محفوظة بالفعل')
+    if (!persist({ book: next })) return
+    if (restore) {
+      undo.current.push(b.edits)
+      redo.current = []
+    }
+    choose(next.versions.length)
+    notify(next.saved)
   }
   const variant = (name: string) =>
     name === 'original' ? rows.map((x) => x.read).join('\n') : pageText
@@ -397,7 +418,7 @@ export function Editor() {
           <div className="docName">
             <h2>{doc.title}</h2>
             <small>
-              {b.saved || 'مراجعة النص'} · {b.done.length} من {doc.pages}
+              {b.saved || 'مراجعة النص'} · {b.done.length} من {units(doc)}
             </small>
           </div>
           <div className="row pager">
@@ -412,16 +433,16 @@ export function Editor() {
               value={b.page}
               onChange={(e) => changePage(+e.target.value)}
             >
-              {Array.from({ length: doc.pages }, (_, i) => (
+              {Array.from({ length: units(doc) }, (_, i) => (
                 <option value={i + 1} key={i}>
-                  {i + 1} / {doc.pages}
+                  {i + 1} / {units(doc)}
                 </option>
               ))}
             </select>
             <Icon
               icon={ChevronLeft}
               label="الصفحة التالية"
-              disabled={b.page === doc.pages}
+              disabled={b.page === units(doc)}
               onClick={() => changePage(b.page + 1)}
             />
           </div>
@@ -602,6 +623,9 @@ export function Editor() {
                 className="soft"
                 onClick={() =>
                   save({
+                    approved: done
+                      ? b.approved
+                      : { ...b.approved, [b.page]: { ...b.edits } },
                     done: done
                       ? b.done.filter((x) => x !== b.page)
                       : [...b.done, b.page],
@@ -634,7 +658,7 @@ export function Editor() {
             <h2>{r.title}</h2>
             {r.selected_tab === 'versions' ? (
               <>
-                <button onClick={version}>حفظ نسخة</button>
+                <button onClick={() => version()}>حفظ نسخة</button>
                 <Field label="إصدارات الصفحة">
                   <select
                     aria-label="إصدارات الصفحة"
@@ -644,7 +668,13 @@ export function Editor() {
                     <option value="0">القراءة الأولى</option>
                     {b.versions.map((_, i) => (
                       <option key={i} value={i + 1}>
-                        نسخة {i + 1}
+                        {b.revisions?.[i]?.kind ?? 'نسخة'} {i + 1}{' '}
+                        {b.revisions?.[i]?.page
+                          ? '· ص ' +
+                            b.revisions[i].page +
+                            ' ← ' +
+                            b.revisions[i].source
+                          : ''}
                       </option>
                     ))}
                   </select>
@@ -664,14 +694,7 @@ export function Editor() {
                   </div>
                 </div>
                 <div className="row wrap">
-                  <button
-                    onClick={() => {
-                      const edits = { ...b.edits }
-                      for (const x of rows)
-                        edits[x.id] = b.versions[choice - 1]?.[x.id] ?? x.read
-                      commit(edits)
-                    }}
-                  >
+                  <button onClick={() => version(true)}>
                     استعادة كمراجعة جديدة
                   </button>
                   <button onClick={() => go('editor')}>
@@ -680,7 +703,7 @@ export function Editor() {
                 </div>
                 {b.versions.map((v, i) => (
                   <button key={i} onClick={() => commit(v)}>
-                    استعادة النسخة {i + 1}
+                    استعادة النسخة {i + 1} إلى المسودة
                   </button>
                 ))}
                 {['recovery', 'conflict', 'original'].map((key) => (
@@ -705,9 +728,9 @@ export function Editor() {
                 }}
               />
             ) : r.selected_tab === 'export' ? (
-              <ExportOptions total={doc.pages} copy={() => invoke('copy')} />
+              <ExportOptions total={units(doc)} copy={() => invoke('copy')} />
             ) : (
-              <BookView kind={r.key} total={doc.pages} change={changePage} />
+              <BookView kind={r.key} total={units(doc)} change={changePage} />
             )}
             <button onClick={() => go('editor')}>العودة للمحرر</button>
             <small>معاينة محلية. لا تتغير النسخة الأصلية.</small>
@@ -746,6 +769,7 @@ export function Editor() {
                   ))}
                 </div>
               )}
+              <small>مرّر لعرض بقية الأدوات ↓</small>
               <div className="moreList">
                 {menu.map((x) => command(x, 'more'))}
               </div>
@@ -754,7 +778,7 @@ export function Editor() {
             <Settings editor />
           ) : modal === 'map' ? (
             <div className="cards">
-              {Array.from({ length: doc.pages }, (_, i) => (
+              {Array.from({ length: units(doc) }, (_, i) => (
                 <button
                   className="thumb"
                   key={i}
@@ -832,7 +856,7 @@ export function Editor() {
               </p>
               <del>{cur.read}</del>
               <ins>{text(b.index)}</ins>
-              <button onClick={version}>حفظ نسخة</button>
+              <button onClick={() => version()}>حفظ نسخة</button>
             </>
           ) : modal === 'conflict' || modal === 'recovery' ? (
             <>
@@ -893,14 +917,14 @@ export function Editor() {
           ) : modal === 'preview' ? (
             <BookView
               kind="preview"
-              total={doc.pages}
+              total={units(doc)}
               change={(page) => save({ page, index: 0 })}
             />
           ) : (
             <>
               {modal === 'original' && (
                 <>
-                  <ExportOptions original total={doc.pages} />
+                  <ExportOptions original total={units(doc)} />
                   <div className="row wrap">
                     {['conflict', 'recovery'].map((k) => (
                       <button
