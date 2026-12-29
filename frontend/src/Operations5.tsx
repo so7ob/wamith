@@ -370,7 +370,8 @@ export function Monitor({ logs }: { logs: boolean }) {
   const [error, say] = useState('')
   const [rev, refresh] = useState(0)
   const [before, older] = useState(0)
-  const param = '?term=' + encodeURIComponent(q)
+  const [level, rank] = useState('')
+  const param = '?level=' + level + '&term=' + encodeURIComponent(q)
   useEffect(() => {
     let active = true
     say('')
@@ -444,6 +445,19 @@ export function Monitor({ logs }: { logs: boolean }) {
       {logs && (
         <>
           <div className="tools4">
+            <select
+              aria-label="مستوى الحدث"
+              value={level}
+              onChange={(e) => {
+                rank(e.target.value)
+                older(0)
+              }}
+            >
+              <option value="">الكل</option>
+              <option value="info">معلومة</option>
+              <option value="warning">تحذير</option>
+              <option value="error">خطأ</option>
+            </select>{' '}
             <input
               type="search"
               placeholder="بحث في سجل التشغيل"

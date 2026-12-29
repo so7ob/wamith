@@ -230,6 +230,16 @@ def restart_remaining(c, row, trace, action, number=None):
         ):
             return remaining
         transition(c, row, "partial", action, trace)
+    if action == "recovery":
+        single = q(
+            c,
+            """SELECT u.number FROM task_event e JOIN task_unit u ON u.id=e.unit
+         WHERE e.task=:k AND e.attempt=:n AND e.code='single'""",
+            k=row.id,
+            n=row.attempt,
+        ).first()
+        if single:
+            number = single.number
     previous = (
         q(
             c,
@@ -255,10 +265,16 @@ def restart_remaining(c, row, trace, action, number=None):
     row = q(
         c, "UPDATE task SET attempt=attempt+1 WHERE id=:k RETURNING *", k=row.id
     ).one()
-    limits.reserve(c, row, remaining)
+    limits.reserve(c, row, 1 if number else remaining)
     attempt(c, row, previous)
     transition(c, row, "waiting", action, trace)
     log(c, row, action, trace)
+    if number:
+        target = q(
+            c, "SELECT * FROM task_unit WHERE task=:k AND number=:n", k=row.id, n=number
+        ).one()
+        log(c, row, "single", trace, target)
+        return 1
     return remaining
 
 
@@ -305,7 +321,7 @@ def claim(c, name, queues, org, trace):
         """UPDATE task_unit SET state='leased',generation=generation+1,worker=:w,acquired=clock_timestamp(),
  heartbeat=clock_timestamp(),lease_until=clock_timestamp()+interval '30 seconds',
  attempt=(SELECT id FROM task_attempt WHERE task=:k AND ordinal=:n)
- WHERE id=(SELECT id FROM task_unit WHERE task=:k AND state='pending' ORDER BY position LIMIT 1) RETURNING *""",
+ WHERE id=(SELECT id FROM task_unit WHERE task=:k AND state='pending' ORDER BY CASE WHEN id=(SELECT unit FROM task_event WHERE task=:k AND attempt=:n AND code='single') THEN 0 ELSE 1 END,position LIMIT 1) RETURNING *""",
         w=name,
         k=row.id,
         n=row.attempt,
@@ -446,6 +462,14 @@ def commit(c, row, unit, body, trace):
         is None
     ):
         transition(c, row, "complete", "done", trace)
+    elif q(
+        c,
+        "SELECT id FROM task_event WHERE task=:k AND attempt=:n AND unit=:i AND code='single'",
+        k=row.id,
+        n=row.attempt,
+        i=unit.id,
+    ).first():
+        transition(c, row, "partial", "pending", trace)
     return True
 
 

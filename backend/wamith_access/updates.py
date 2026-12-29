@@ -1,6 +1,7 @@
 """Per-principal notifications and an explicit allowlist for processing diagnostics."""
 
 import os, shutil
+from typing import Literal
 from fastapi import Request, Query
 from fastapi.responses import JSONResponse
 from fastapi.encoders import jsonable_encoder
@@ -61,19 +62,24 @@ def inbox(c, user, ids=None):
         yield note
 
 
-def operations(c, org, term, before=None, size=200):
+Level = Literal["", "info", "warning", "error"]
+
+
+def operations(c, org, term, before=None, size=200, level=""):
     return q(
         c,
-        """SELECT e.id,e.at,e.task,e.attempt,e.code,e.trace,e.generation,e.worker,
+        """SELECT * FROM (SELECT CASE WHEN e.code IN ('failed','timeout','input','resource','capacity') THEN 'error'
+ WHEN e.code IN ('expired','recovery','partial','held','cancelled') THEN 'warning' ELSE 'info' END AS level,e.id,e.at,e.task,e.attempt,e.code,e.trace,e.generation,e.worker,
  n.number,t.kind,t.journey FROM task_event e JOIN task t ON t.id=e.task
  LEFT JOIN task_unit n ON n.id=e.unit WHERE t.org=:o
  AND (CAST(:before AS bigint) IS NULL OR e.id<:before)
  AND strpos(lower(concat_ws(' ',e.task,e.trace,t.journey,t.kind,e.code,e.worker)),lower(:term))>0
- ORDER BY e.id DESC LIMIT :size""",
+ ) AS events WHERE (:level='' OR level=:level) ORDER BY id DESC LIMIT :size""",
         o=org,
         before=before,
         term=term.strip(),
         size=size,
+        level=level,
     ).all()
 
 
@@ -155,16 +161,19 @@ def register(api, actor):
     def activity(
         r: Request,
         term: str = Query("", max_length=160),
+        level: Level = "",
         before: int | None = Query(None, gt=0),
     ):
         c, u = context(r, "operations", True)
-        return operations(c, u.org, term, before)
+        return operations(c, u.org, term, before, level=level)
 
     @api.get("/operations/export")
-    def activity_export(r: Request, term: str = Query("", max_length=160)):
+    def activity_export(
+        r: Request, level: Level = "", term: str = Query("", max_length=160)
+    ):
         """Fixed field allowlist. Neither document nor diagnostic messages are exported."""
         c, u = context(r, "operations.export", True)
         return JSONResponse(
-            jsonable_encoder(operations(c, u.org, term, size=None)),
+            jsonable_encoder(operations(c, u.org, term, size=None, level=level)),
             headers={"Content-Disposition": "attachment; filename=operations.json"},
         )

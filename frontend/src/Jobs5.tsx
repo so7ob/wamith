@@ -65,6 +65,7 @@ type Job = {
   priority: number
   worker?: string
   attempt: number
+  updated: string
   created: string
   journey: string
   settings: { model_version?: string; scope?: number[] }
@@ -101,7 +102,7 @@ const initial: View = {
   term: '',
   tab: '',
   kind: '',
-  sort: 'created',
+  sort: 'updated',
   desc: true,
   offset: 0,
   reason: '',
@@ -110,6 +111,8 @@ const initial: View = {
   keys: [],
 }
 const reasons: Record<string, string> = {
+  pending: 'بقيت وحدات بانتظار الاستئناف',
+  single: 'وحدة واحدة',
   queue: 'انتظار دور المعالجة',
   pressure: 'تعليق التدريب بسبب الضغط',
   window: 'خارج نافذة التدريب',
@@ -131,7 +134,8 @@ const reasons: Record<string, string> = {
 const names: Record<string, string> = {
   title: 'الاسم',
   state: 'الحالة',
-  total: 'التقدم',
+  progress: 'التقدم',
+  updated: 'آخر تحديث',
   created: 'التاريخ',
   label: 'المالك',
   kind: 'النوع',
@@ -534,7 +538,7 @@ function Task({
                     act('retry?number=' + unit.number, 'إعادة المحاولة')
                   }
                 >
-                  إعادة من الوحدة المتعثرة
+                  إعادة الفاشل فقط
                 </button>
               )}
             </article>
@@ -690,13 +694,40 @@ export function Jobs({
       (admin || !['label', 'worker', 'priority'].includes(k)) &&
       !hidden.includes(k),
   )
+  const pathRef = useRef(path)
+  pathRef.current = path
+  async function allIds() {
+    const query = new URLSearchParams(path.slice(6))
+    query.set('limit', '100')
+    let count = 0
+    const ids = new Set<string>()
+    do {
+      query.set('offset', String(ids.size))
+      const result = await request<Results>('tasks?' + query)
+      if (pathRef.current !== path || (count && count !== result.total))
+        throw new Error()
+      const size = ids.size
+      for (const row of result.items) ids.add(row.id)
+      if (
+        ids.size !== size + result.items.length ||
+        (!result.items.length && ids.size < result.total)
+      )
+        throw new Error()
+      count = result.total
+    } while (ids.size < count)
+    return [...ids]
+  }
   async function exportRows() {
     try {
-      const ids = keys.length ? keys : current
-      const rows = await request<Job[]>('tasks/export', {
-        ids,
-        ...(admin ? { reason } : {}),
-      })
+      const ids = keys.length ? keys : await allIds()
+      const rows: Job[] = []
+      for (let i = 0; i < ids.length; i += 500)
+        rows.push(
+          ...(await request<Job[]>('tasks/export', {
+            ids: ids.slice(i, i + 500),
+            ...(admin ? { reason } : {}),
+          })),
+        )
       csv('wamith-tasks.csv', [
         [
           'المعرّف',
@@ -862,13 +893,23 @@ export function Jobs({
                     ))}
                   </select>
                   <button
+                    disabled={!current.length}
+                    onClick={() =>
+                      allIds()
+                        .then((keys) => patch({ keys }))
+                        .catch((e) => say(message(e)))
+                    }
+                  >
+                    تحديد كل النتائج
+                  </button>
+                  <button
                     onClick={exportRows}
                     disabled={!keys.length && !current.length}
                   >
                     <Download size={16} />
                     {keys.length
                       ? 'تصدير المحدد · ' + keys.length
-                      : 'تصدير الصفحة'}
+                      : 'تصدير السجل'}
                   </button>
                   {keys.length > 0 && (
                     <button onClick={() => patch({ keys: [] })}>
@@ -937,7 +978,8 @@ export function Jobs({
                                   'title',
                                   'state',
                                   'created',
-                                  'total',
+                                  'progress',
+                                  'updated',
                                   'priority',
                                 ].includes(k) ? (
                                   <button
@@ -974,14 +1016,22 @@ export function Jobs({
                               {visible.map((k) => (
                                 <td key={k}>
                                   {k === 'title' ? (
-                                    <button
-                                      className="jobTitle5"
-                                      onClick={() => open(row.id)}
-                                    >
-                                      {row.title || kinds[row.kind]}
-                                      <small>{row.id.slice(0, 8)}</small>
-                                    </button>
-                                  ) : k === 'total' ? (
+                                    <>
+                                      <button
+                                        className="jobTitle5"
+                                        onClick={() => open(row.id)}
+                                      >
+                                        {row.title || kinds[row.kind]}
+                                        <small>{row.id.slice(0, 8)}</small>
+                                      </button>
+                                      <button
+                                        className="sort5"
+                                        onClick={() => open(row.id)}
+                                      >
+                                        التفاصيل
+                                      </button>
+                                    </>
+                                  ) : k === 'progress' ? (
                                     progress(row)
                                   ) : k === 'state' ? (
                                     <>
@@ -990,6 +1040,8 @@ export function Jobs({
                                         <small>{reasons[row.reason]}</small>
                                       )}
                                     </>
+                                  ) : k === 'updated' ? (
+                                    time(row.updated)
                                   ) : k === 'created' ? (
                                     time(row.created)
                                   ) : k === 'kind' ? (
