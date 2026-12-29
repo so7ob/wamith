@@ -676,7 +676,17 @@ export function Jobs({
     patch({ offset: 0, top: 0, keys: [], ...x })
   }
   function switchTab(id: string) {
+    if (id === tab && !offset) {
+      refresh((v) => v + 1)
+      return
+    }
     filter({ tab: id })
+  }
+  function paginate(offset: number) {
+    // Keep the selection across pages but never label stale rows with a new offset.
+    show(undefined)
+    say('')
+    patch({ offset, top: 0 })
   }
   function go(k: string) {
     remember()
@@ -834,7 +844,7 @@ export function Jobs({
               user={user}
               close={() => {
                 compose(false)
-                opener.current?.focus()
+                requestAnimationFrame(() => opener.current?.focus())
               }}
               open={open}
             />
@@ -1065,7 +1075,7 @@ export function Jobs({
                       <button
                         aria-label="السابق"
                         disabled={!offset}
-                        onClick={() => patch({ offset: offset - size })}
+                        onClick={() => paginate(offset - size)}
                       >
                         <ChevronRight size={17} />
                       </button>
@@ -1076,7 +1086,7 @@ export function Jobs({
                       <button
                         aria-label="التالي"
                         disabled={offset + size >= data.total}
-                        onClick={() => patch({ offset: offset + size })}
+                        onClick={() => paginate(offset + size)}
                       >
                         <ChevronLeft size={17} />
                       </button>
