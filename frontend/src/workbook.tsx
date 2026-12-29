@@ -492,6 +492,7 @@ export function publication(
   original = false,
   preview = false,
   onlyPage = false,
+  choice?: number,
 ) {
   const o = b.workbook?.options ?? defaults
   const pages = Array.from({ length: total }, (_, i) => i + 1)
@@ -504,20 +505,54 @@ export function publication(
         : o.scope === scopes[1]
           ? pages
           : [b.page]
-  const first = original || o.version === versions[2]
-  const approved = !original && o.version === versions[3]
+  const source =
+    choice === undefined
+      ? o.version
+      : choice === 0
+        ? versions[2]
+        : choice < 0
+          ? versions[0]
+          : versions[1]
+  const first = original || source === versions[2]
+  const approved = !original && source === versions[3]
+  const saved = !original && source === versions[1]
+  const index = choice === undefined ? b.versions.length - 1 : choice - 1
+  const missing = saved && !b.versions[index]
   const selected = range.filter(
-    (p) => p > 0 && p <= total && (!approved || b.done.includes(p)),
+    (p) =>
+      p > 0 &&
+      p <= total &&
+      !missing &&
+      (!approved || (b.done.includes(p) && !!b.approved?.[p])),
   )
+  const legacy = selected.some((p) =>
+    approved ? !b.approvedLayouts?.[p] : saved && !b.layouts?.[index],
+  )
+  const message = missing
+    ? 'لا توجد نسخة محفوظة لهذا المستند'
+    : !selected.length
+      ? approved
+        ? 'لا توجد صفحات معتمدة في النطاق'
+        : 'راجع نطاق الصفحات'
+      : legacy
+        ? 'نسخة قديمة محفوظة بالنص فقط، ترتيبها وحواشيها التاريخية غير متاحين'
+        : approved && selected.length < range.length
+          ? 'اقتصر الإخراج على الصفحات المعتمدة'
+          : ''
   const chunks = selected.map((page) => {
     const rows = lines(page)
-    const sheet = first ? empty : (b.workbook?.pages[page] ?? empty)
+    const pages = approved
+      ? b.approvedLayouts?.[page]
+      : saved
+        ? b.layouts?.[index]
+        : b.workbook?.pages
+    const sheet = first ? empty : (pages?.[page] ?? empty)
     const edits = first
       ? {}
       : approved
-        ? (b.approved?.[page] ?? b.edits)
-        : o.version === versions[1]
-          ? (b.versions.at(-1) ?? b.edits)
+        ? b.approved[page]
+        : saved
+          ? b.versions[index]
           : b.edits
     const indices = sheet.order.length ? sheet.order : rows.map((_, i) => i)
     const values = indices.map((i) => edits[rows[i].id] ?? rows[i].read)
@@ -535,7 +570,7 @@ export function publication(
   const text = chunks
     .map((chunk) => chunk.map((r) => r.text).join('\n'))
     .join(original || o.breaks ? '\n\f\n' : '\n')
-  return { selected, rows: chunks.flat(), text }
+  return { selected, rows: chunks.flat(), text, message }
 }
 function SourceOptions() {
   const { options: o, configure } = useWorkbook()
@@ -578,7 +613,7 @@ export function BookView({
     { sheet, options: o, configure, update } = useWorkbook()
   const active = lines(b.page)[b.index]
   const value = b.edits[active.id] ?? active.read
-  const preview = publication(b, total, false, true).text
+  const { text: preview, message } = publication(b, total, false, true)
   const pages = (
     <div className="between">
       <button disabled={b.page === 1} onClick={() => change(b.page - 1)}>
@@ -612,7 +647,8 @@ export function BookView({
       <small>
         {sheet.paragraph} · {b.page}
       </small>
-      <p>{preview || 'راجع النطاق أو حالة الاعتماد'}</p>
+      <p>{preview}</p>
+      {message && <small role="status">{message}</small>}
       {o.images && <small>◈ شكل توضيحي</small>}
     </article>
   )
@@ -778,8 +814,10 @@ export function ExportOptions({
       go,
     } = useApp(),
     { options: o, configure } = useWorkbook()
-  const { selected, rows, text } = publication(b, total, original)
+  const { selected, rows, text, message } = publication(b, total, original)
+  const page = publication(b, total, original, false, true)
   const save = (format: string) => {
+    if (!selected.length) return
     const file: Record<string, string> = {
       TXT: text,
       MD: text,
@@ -835,7 +873,12 @@ export function ExportOptions({
             >
               نص الصفحة
             </button>
-            <button data-command="copy" data-place="content" onClick={copy}>
+            <button
+              data-command="copy"
+              data-place="content"
+              disabled={!page.selected.length}
+              onClick={copy}
+            >
               نسخ نص الصفحة
             </button>
             <button
@@ -869,6 +912,7 @@ export function ExportOptions({
             <p className="samplePage">{text}</p>
           </details>
           <p role="status">
+            {message && <span>{message} </span>}
             {selected.length
               ? 'الصفحات المختارة · ' + selected.join('، ')
               : 'راجع النطاق أو حالة الاعتماد'}
