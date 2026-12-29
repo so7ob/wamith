@@ -32,7 +32,10 @@ export async function request<T>(path: string, body?: object): Promise<T> {
     throw new Failure(0, 'محلي')
   }
   if (!res.ok) {
-    if (res.status === 401 && path !== 'me') window.location.replace('/')
+    if (res.status === 401 && path !== 'me') {
+      document.getElementById('root')?.replaceChildren()
+      window.location.replace('/')
+    }
     throw new Failure(res.status, res.headers.get('X-Trace') || 'محلي')
   }
   return res.json()

@@ -1,8 +1,8 @@
 import { Audit } from './Audit4'
-import { Library } from './Library4'
+import { Library, type Guard } from './Library4'
 import { Rights, Roles } from './Roles4'
 import { Directory } from './Directory4'
-import { useState, useEffect } from 'react'
+import { useState, useRef, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   Moon,
@@ -198,6 +198,11 @@ function Signin({ mode }: { mode: string }) {
 }
 
 function Workspace({ user }: { user: User }) {
+  const guard: Guard = useRef()
+  function navigate(next: () => void) {
+    if (guard.current) guard.current(next)
+    else next()
+  }
   const [page, go] = useState(
     location.hash.startsWith('#book/') ? 'books' : 'account',
   )
@@ -225,10 +230,12 @@ function Workspace({ user }: { user: User }) {
           <button
             key={k}
             aria-current={page === k ? 'page' : undefined}
-            onClick={() => {
-              history.replaceState(null, '', '/')
-              go(k)
-            }}
+            onClick={() =>
+              navigate(() => {
+                history.replaceState(null, '', '/')
+                go(k)
+              })
+            }
           >
             {k === 'account' ? (
               <UserRound size={17} />
@@ -242,15 +249,18 @@ function Workspace({ user }: { user: User }) {
       <div className="bar4">
         <b>{user.label}</b>
         <button
-          onClick={async () => {
-            try {
-              await request('logout', {})
-              directoryChange.postMessage('logout')
-              location.replace('/')
-            } catch (e) {
-              report(message(e))
-            }
-          }}
+          onClick={() =>
+            navigate(async () => {
+              try {
+                await request('logout', {})
+                directoryChange.postMessage('logout')
+                document.getElementById('root')?.replaceChildren()
+                location.replace('/')
+              } catch (e) {
+                report(message(e))
+              }
+            })
+          }
         >
           <LogOut size={16} />
           خروج
@@ -283,8 +293,8 @@ function Workspace({ user }: { user: User }) {
         {['users', 'entities', 'links'].includes(page) && (
           <Directory key={page} page={page} user={user} />
         )}
-        {page === 'books' && <Library user={user} />}
-        {page === 'inspect' && <Library user={user} inspect />}
+        {page === 'books' && <Library guard={guard} user={user} />}
+        {page === 'inspect' && <Library guard={guard} user={user} inspect />}
         {page === 'audit' && <Audit />}
         {page === 'roles' && <Roles user={user} />}
         {page === 'account' && <Rights />}
@@ -327,11 +337,22 @@ function Connected() {
     async function refresh() {
       try {
         const u = await request<User>('me')
-        if (JSON.stringify(user) !== JSON.stringify(u)) location.replace('/')
-      } catch {
-        enter(undefined)
-        location.replace('/')
+        if (JSON.stringify(user) === JSON.stringify(u)) return
+        if (
+          u.id === user?.id &&
+          u.role === user.role &&
+          u.org === user.org &&
+          u.provider === user.provider
+        ) {
+          enter(u)
+          return
+        }
+      } catch (e) {
+        // A transport outage is not proof of a session change.
+        if (!(e instanceof Failure) || ![401, 403].includes(e.status)) return
       }
+      document.getElementById('root')?.replaceChildren()
+      location.replace('/')
     }
     const t = setInterval(refresh, 15000)
     window.addEventListener('focus', refresh)

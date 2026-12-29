@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type MutableRefObject,
+  useState,
+} from 'react'
 import { FileText, ArrowRight, BookOpen, Save, Download } from 'lucide-react'
 import { request, User, message } from './gateway'
 
@@ -60,7 +66,11 @@ type Compare = {
   models: { id: string; name: string }[]
 }
 
+type Transition = () => void
+export type Guard = MutableRefObject<((next: Transition) => void) | undefined>
+
 function Reader({
+  guard,
   user,
   entry,
   reason,
@@ -69,6 +79,7 @@ function Reader({
   user: User
   reason: string
   entry: Entry
+  guard: Guard
   back: () => void
 }) {
   const [doc, set] = useState<Detail>()
@@ -81,7 +92,45 @@ function Reader({
   const [parent, pick] = useState<string>()
   const sending = useRef(false)
   const attempts = useRef(new Map<string, string>())
+  const [pending, confirm] = useState<Transition>()
+  const dialog = useRef<HTMLDialogElement>(null)
   const selected = sheet?.versions.find((v) => v.id === parent)
+  const baseline = selected
+    ? (versionText(selected) ?? '')
+    : (sheet?.lines.map((l) => l.text ?? '').join('\n') ?? '')
+  const dirty = body !== baseline
+  function navigate(next: Transition) {
+    if (busy || sending.current) return
+    if (dirty) {
+      report('')
+      confirm(() => next)
+    } else next()
+  }
+  useLayoutEffect(() => {
+    guard.current = navigate
+    return () => {
+      guard.current = undefined
+    }
+  })
+  useEffect(() => {
+    if (pending) dialog.current?.showModal()
+    else dialog.current?.close()
+  }, [pending])
+  useEffect(() => {
+    if (!dirty) return
+    function prevent(e: BeforeUnloadEvent) {
+      if (!document.getElementById('root')?.childElementCount) return
+      e.preventDefault()
+      e.returnValue = true
+    }
+    window.addEventListener('beforeunload', prevent)
+    return () => window.removeEventListener('beforeunload', prevent)
+  }, [dirty])
+  function proceed() {
+    confirm(undefined)
+    attempts.current.clear()
+    pending?.()
+  }
   async function comparePage(draft: boolean) {
     if (!sheet || busy) return
     wait(true)
@@ -180,7 +229,36 @@ function Reader({
   return (
     <>
       <div className="surface">
-        <button disabled={busy} onClick={back}>
+        <dialog
+          ref={dialog}
+          className="surface"
+          aria-label="تعديلات غير محفوظة"
+          onCancel={(e) => {
+            e.preventDefault()
+            if (!busy) confirm(undefined)
+          }}
+        >
+          <h2>تعديلات غير محفوظة</h2>
+          <p>احفظ النص في نسخة جديدة أو تجاهل التعديلات قبل الانتقال.</p>
+          {pending && status && <p role="status">{status}</p>}
+          <div className="tools4">
+            <button disabled={busy} onClick={() => confirm(undefined)}>
+              إلغاء
+            </button>
+            <button
+              disabled={busy || !body.trim()}
+              onClick={async () => {
+                if (await save()) proceed()
+              }}
+            >
+              حفظ ومتابعة
+            </button>
+            <button disabled={busy} onClick={proceed}>
+              تجاهل التعديلات
+            </button>
+          </div>
+        </dialog>
+        <button disabled={busy} onClick={() => navigate(back)}>
           <ArrowRight size={16} />
           عودة إلى المكتبة
         </button>
@@ -191,7 +269,7 @@ function Reader({
               key={p.id}
               disabled={busy}
               aria-pressed={p.id === sheet?.page}
-              onClick={() => load(p.id)}
+              onClick={() => navigate(() => load(p.id))}
             >
               صفحة {p.number}
             </button>
@@ -260,7 +338,7 @@ function Reader({
             ))}
           </details>
         )}
-        {status && <p role="status">{status}</p>}
+        {!pending && status && <p role="status">{status}</p>}
         {!doc && status && (
           <details>
             <summary>مساعدة الوصول</summary>
@@ -337,11 +415,13 @@ function Reader({
                 disabled={busy}
                 key={v.id}
                 aria-pressed={v.id === parent}
-                onClick={() => {
-                  pick(v.id)
-                  write(versionText(v) ?? '')
-                  draftMode(false)
-                }}
+                onClick={() =>
+                  navigate(() => {
+                    pick(v.id)
+                    write(versionText(v) ?? '')
+                    draftMode(false)
+                  })
+                }
               >
                 <FileText size={16} />
                 {versionLabel(v)}
@@ -383,10 +463,12 @@ function Reader({
   )
 }
 export function Library({
+  guard,
   user,
   inspect = false,
 }: {
   user: User
+  guard: Guard
   inspect?: boolean
 }) {
   const [reason, justify] = useState('')
@@ -435,6 +517,7 @@ export function Library({
   if (item)
     return (
       <Reader
+        guard={guard}
         reason={reason}
         user={user}
         entry={item}
