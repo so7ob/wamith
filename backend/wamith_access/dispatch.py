@@ -84,6 +84,10 @@ def transition(c, row, state, reason, trace):
         q(c, "UPDATE task SET reserved=0 WHERE id=:k", k=row.id)
     if row.state != state:
         log(c, row, state, trace)
+        from .updates import announce
+
+        if reason not in ("resume", "recovery", "retry"):
+            announce(c, row, state)
 
 
 def stop(c, row, trace):
