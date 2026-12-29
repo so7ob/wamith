@@ -109,3 +109,46 @@ export function shortcut(e: {
         : undefined
   if (e.key === 'Enter') return e.shiftKey ? 'up' : 'down'
 }
+
+// Scrollable tab content remains reachable. A clipped toolbar button does not.
+export function directCommands(root: Element) {
+  const result = new Set<string>()
+  for (const el of root.querySelectorAll<HTMLElement>(
+    '[data-place][data-command]',
+  )) {
+    if (el.dataset.place === 'more') continue
+    const rect = el.getBoundingClientRect()
+    if (
+      !rect.width ||
+      !rect.height ||
+      getComputedStyle(el).visibility !== 'visible'
+    )
+      continue
+    const band = el.closest('.band')?.getBoundingClientRect()
+    if (
+      band &&
+      (rect.left < band.left - 0.5 ||
+        rect.right > band.right + 0.5 ||
+        rect.top < band.top - 0.5 ||
+        rect.bottom > band.bottom + 0.5)
+    )
+      continue
+    result.add(el.dataset.command!)
+  }
+  return result
+}
+
+export function remaining(
+  mode: Mode,
+  review: boolean,
+  current: string,
+  direct: Set<string>,
+) {
+  const candidates = [
+    ...bands.doc,
+    ...(review && mode !== 'text' ? bands.orig : []),
+    ...(review && mode !== 'orig' ? bands.text : []),
+    ...bands.more,
+  ]
+  return candidates.filter((k) => k !== current && !direct.has(k))
+}

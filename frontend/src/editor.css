@@ -392,3 +392,39 @@
     min-height: 33px;
   }
 }
+.samplePage {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.85;
+  min-width: 0;
+  background: var(--bg);
+  border-radius: 12px;
+  padding: 12px;
+}
+.zoneMap {
+  position: relative;
+  min-height: 340px;
+  background: var(--bg);
+  border-radius: 12px;
+}
+.zoneMap button {
+  position: absolute;
+  cursor: move;
+  touch-action: none;
+  min-height: 0;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  border: 2px solid currentColor;
+}
+.zoneMap button[aria-pressed='true'] {
+  color: var(--blue);
+  background: var(--soft);
+}
+.zoneMap i {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+  padding: 2px;
+}
