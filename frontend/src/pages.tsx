@@ -553,6 +553,29 @@ function Upload() {
         </button>
       </Empty>
     )
+  if (k === 'preflight')
+    return (
+      <div className="stack">
+        <Metrics
+          items={[
+            ['ملفات العينة', 3],
+            ['جاهز', 2],
+            ['يحتاج مراجعة', 1],
+            ['إجمالي الصفحات', 30],
+          ]}
+        />
+        <Grid
+          cols={['الملف', 'النوع', 'حالة الفحص', 'المتابعة']}
+          rows={types.map(([key, label], i) => [
+            a.files[[0, 4, 2][i]].title,
+            label,
+            i ? 'جاهز' : 'صفحات مختلطة',
+            <button onClick={() => go(i ? key : 'mixed')}>معاينة</button>,
+          ])}
+        />
+        <small>فحص تمثيلي لملفات العينة فقط</small>
+      </div>
+    )
   if (k === 'batch')
     return (
       <Empty message="التحويل الجماعي">
@@ -567,25 +590,41 @@ function Upload() {
           <p>اختر نوع المستند وراجع إعدادات القراءة قبل البدء.</p>
           <button onClick={() => go('preflight')}>فحص الملفات</button>
         </div>
-        <div
-          className="card empty drop"
-          onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => {
-            e.preventDefault()
-            choose(e.dataTransfer.files[0]?.name || '')
-          }}
-        >
-          <UploadCloud size={56} />
-          <h2>اسحب ملفًا أو اختر من جهازك</h2>
-          <p>
-            نستخدم الامتداد فقط لعرض عينة محلية. لن نقرأ محتوى الملف أو نرسله.
-          </p>
-          <input
-            type="file"
-            aria-label="اختر ملفًا"
-            onChange={(e) => choose(e.target.files?.[0]?.name || '')}
-          />
-          {error && <p role="alert">{error}</p>}
+        <div className="row steps">
+          <b>١ اختيار الملف</b>
+          <span>٢ إعداد القراءة</span>
+          <span>٣ مراجعة النتيجة</span>
+        </div>
+        <div className="two wide">
+          <div
+            className="card empty drop"
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => {
+              e.preventDefault()
+              choose(e.dataTransfer.files[0]?.name || '')
+            }}
+          >
+            <UploadCloud size={56} />
+            <h2>اسحب ملفًا أو اختر من جهازك</h2>
+            <p>
+              نستخدم الامتداد فقط لعرض عينة محلية. لن نقرأ محتوى الملف أو نرسله.
+            </p>
+            <input
+              type="file"
+              aria-label="اختر ملفًا"
+              onChange={(e) => choose(e.target.files?.[0]?.name || '')}
+            />
+            {error && <p role="alert">{error}</p>}
+          </div>
+          <section className="card stack">
+            <h2>الملفات المتاحة</h2>
+            <p>صورة أو PDF</p>
+            <small>تُفتح العينة في المحرر المزدوج للمقارنة والتصحيح.</small>
+            <p>مستندات المكتب</p>
+            <small>استخراج النص دون قراءة ضوئية</small>
+            <Progress n={32} />
+            <small>3.2 من 10 غيغابايت · مساحة تجريبية</small>
+          </section>
         </div>
         <h2>أو ابدأ بعينة</h2>
         <div className="three">
@@ -751,21 +790,49 @@ function Jobs() {
   const job = jobs.find((j) => j[2] === r.key && j[2] !== 'task') || jobs[a.job]
   if (!r.is_tab)
     return (
-      <div className="card stack">
-        <h2>{r.title}</h2>
-        <p>
-          WMD-{301 + jobs.indexOf(job)} · {job[1]} · {job[3]}%
-        </p>
-        <Progress n={job[3]} />
-        <p>
-          {r.key === 'failDetail'
-            ? 'تعذرت قراءة الصورة. راجع جودة المصدر.'
-            : r.key === 'partDetail'
-              ? 'اكتملت 3 من 4 صفحات. أعد فحص الصفحة الرابعة.'
-              : 'تفاصيل سير المعالجة التمثيلية'}
-        </p>
-        <button onClick={() => go(r.selected_tab)}>العودة إلى المهام</button>
-        <button onClick={() => go('library')}>عرض التحويلات</button>
+      <div className="two wide">
+        <div className="card stack">
+          <h2>{r.title}</h2>
+          <p>
+            WMD-{301 + jobs.indexOf(job)} · {job[1]} · {job[3]}%
+          </p>
+          <Progress n={job[3]} />
+          <p>
+            {r.key === 'failDetail'
+              ? 'تعذرت قراءة الصورة. راجع جودة المصدر.'
+              : r.key === 'partDetail'
+                ? 'اكتملت 3 من 4 صفحات. أعد فحص الصفحة الرابعة.'
+                : 'تفاصيل سير المعالجة التمثيلية'}
+          </p>
+          <div className="pagesMap">
+            {Array.from({ length: 24 }, (_, i) => (
+              <span
+                className={i < Math.round(job[3] * 0.24) ? 'badge' : 'warning'}
+                key={i}
+              >
+                {i + 1} {i < Math.round(job[3] * 0.24) ? '✓' : '·'}
+              </span>
+            ))}
+          </div>
+          <button
+            onClick={() =>
+              go(
+                jobs[a.job]?.[2] === r.key && a.jobOrigin
+                  ? a.jobOrigin
+                  : r.selected_tab,
+              )
+            }
+          >
+            العودة إلى المهام
+          </button>
+        </div>
+        <section className="card stack">
+          <h2>ملخص المهمة</h2>
+          <p>{a.files[jobs.indexOf(job)].title}</p>
+          <p>{job[1]} · عينة من 24 صفحة</p>
+          <button onClick={() => go('library')}>عرض التحويلات</button>
+          <button onClick={() => go('support')}>طلباتي</button>
+        </section>
       </div>
     )
   return (
@@ -795,7 +862,7 @@ function Jobs() {
                   <Progress n={n} />,
                   <button
                     onClick={() => {
-                      set({ job: i })
+                      set({ job: i, jobOrigin: r.key })
                       go(detail)
                     }}
                   >
@@ -895,6 +962,83 @@ function Help() {
     </div>
   )
 }
+function Profile() {
+  const { r, a, set, go } = useApp()
+  const events = [
+    ['اكتمل تحويل المستند', 'jobs'],
+    ['مادة جديدة مسندة إليك', 'assigned'],
+    ['تعذر إتمام كل الصفحات', 'partDetail'],
+  ]
+  if (r.key === 'alerts')
+    return (
+      <div className="two wide">
+        <section className="card stack">
+          <div className="between">
+            <h2>آخر التحديثات</h2>
+            <button disabled={a.seen} onClick={() => set({ seen: true })}>
+              {a.seen ? 'مقروءة' : 'تحديد الكل كمقروء'}
+            </button>
+          </div>
+          {events.map(([name, key], i) => (
+            <Entry
+              key={key}
+              name={name}
+              hint={a.files[i].title}
+              action={() => go(key)}
+            />
+          ))}
+        </section>
+        <section className="card stack">
+          <h2>تفضيلات الإشعارات</h2>
+          {['المهام', 'المساهمات', 'المستحقات'].map((n, i) => (
+            <label key={n}>
+              <input
+                type="checkbox"
+                checked={a.alerts[i]}
+                onChange={() =>
+                  set({ alerts: a.alerts.map((v, j) => (i === j ? !v : v)) })
+                }
+              />{' '}
+              {n}
+            </label>
+          ))}
+          <small>للعرض المحلي فقط</small>
+        </section>
+      </div>
+    )
+  return (
+    <div className="two wide">
+      <section className="card stack">
+        <div className="between">
+          <h2>بياناتي</h2>
+          <button onClick={() => go('login')}>تسجيل الخروج</button>
+        </div>
+        <Grid
+          cols={['حقل الحساب', 'القيمة التجريبية']}
+          rows={[
+            ['الحساب', 'عينة ' + (a.role + 1)],
+            ['الدخول', 'محاكاة الدليل المؤسسي'],
+            ['الدور المحلي', roles[a.role]],
+            ['الحالة', 'نشط'],
+          ]}
+        />
+      </section>
+      <section className="card stack">
+        <Entry
+          name="تفضيلات العرض"
+          hint="المظهر والخط وتجربة المحرر"
+          action={() => go('preferences')}
+        />
+        <Entry
+          name="مستحقاتي"
+          hint="النقاط وحالة الصرف"
+          action={() => go('points')}
+        />
+        <Entry name="مركز المساعدة" action={() => go('help')} />
+      </section>
+    </div>
+  )
+}
 export function Pages() {
   const { r, a, go } = useApp()
   switch (r.group) {
@@ -927,16 +1071,7 @@ export function Pages() {
     case 'home':
       return <Home />
     case 'profile':
-      return r.key === 'preferences' ? (
-        <Settings />
-      ) : r.key === 'designKit' && REVIEW ? null : (
-        <div className="card stack">
-          <h2>{r.key === 'alerts' ? 'اكتمل تحويل العينة' : roles[a.role]}</h2>
-          <button onClick={() => go(r.key === 'alerts' ? 'jobs' : 'login')}>
-            {r.key === 'alerts' ? 'متابعة المهام' : 'تسجيل الخروج'}
-          </button>
-        </div>
-      )
+      return r.key === 'preferences' ? <Settings /> : <Profile />
     case 'help':
       return <Help />
     case 'library':

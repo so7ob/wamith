@@ -206,10 +206,11 @@ export function Settings({ editor = false }: { editor?: boolean }) {
     reset,
   } = useApp()
   return (
-    <div className="stack">
+    <div className={editor ? 'stack' : 'two preferences'}>
       {!editor && (
         <section className="card stack">
           <h2>تخصيص العرض</h2>
+          <Brand />
           <label>
             <input
               type="checkbox"

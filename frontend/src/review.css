@@ -198,3 +198,10 @@ body:has(.pick) * {
     width: auto;
   }
 }
+@media print {
+  .tour,
+  .pin,
+  .dock {
+    display: none;
+  }
+}

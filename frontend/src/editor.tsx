@@ -251,7 +251,7 @@ export function Editor() {
     return () => window.visualViewport?.removeEventListener('resize', size)
   }, [])
   useEffect(() => {
-    if (r.key === 'find' || r.key === 'crop') show(r.key)
+    show(r.key === 'find' || r.key === 'crop' ? r.key : '')
   }, [r.key])
   useEffect(() => {
     const root = document.getElementById('shell')!

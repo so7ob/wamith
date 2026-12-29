@@ -476,6 +476,11 @@ function Workspace() {
               >
                 التالي
               </button>
+              <Icon
+                icon={Printer}
+                label="طباعة الشاشة"
+                onClick={() => window.print()}
+              />
               <button onClick={() => walk(false)}>إنهاء التجول</button>
             </div>
           )}
