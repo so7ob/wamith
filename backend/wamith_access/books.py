@@ -235,13 +235,44 @@ class Library:
             trash(self.c, self.user.id, key, deleted)
         return {"updated": len(set(keys))}
 
-    def audit_trail(self):
+    def _events(self, term, before=None, limit=300):
         if self.user.role != "admin":
             raise PermissionError()
-        self.audit("audit.read", self.user.org)
         return query(
             self.c,
-            """SELECT id,at,org,actor,action,reference,result,reason,trace FROM access_event
-             WHERE org=:org ORDER BY id DESC LIMIT 300""",
+            """
+            SELECT id,at,org,actor,action,reference,result,reason,trace
+            FROM access_event
+            WHERE org=:org AND (CAST(:cursor AS bigint) IS NULL OR id<:cursor)
+            AND (:term='' OR strpos(lower(concat_ws(' ',id,at,org,actor,action,
+                reference,result,reason,trace)),lower(:term))>0)
+            ORDER BY id DESC LIMIT :size""",
             org=self.user.org,
+            cursor=before,
+            term=term.strip(),
+            size=limit,
         ).all()
+
+    def audit_trail(self, term="", before=None):
+        rows = self._events(term, before)
+        self.audit("audit.read", self.user.org)
+        return rows
+
+    def audit_export(self, term=""):
+        rows = self._events(term, limit=None)
+        self.audit("audit.export", self.user.org)
+        # Never serialize free text, raw subjects or decision references.
+        from .core import sha
+
+        return [
+            dict(
+                id=row.id,
+                at=row.at,
+                action=row.action,
+                result=row.result,
+                trace=row.trace,
+                actor=sha(row.org + "/" + row.actor)[:16] if row.actor else None,
+                reference=sha(row.org + "/" + row.reference)[:16],
+            )
+            for row in rows
+        ]

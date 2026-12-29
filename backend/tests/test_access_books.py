@@ -144,3 +144,27 @@ def test_inactive_fixture_retains_history_without_acting(c, users, tmp_path):
         results(c, store, a, job)
     assert results(c, store, admin, job, "support") == {1: "نتيجة 1".encode()}
     assert not query(c, "SELECT id FROM attempt WHERE org=:o", o=org).all()
+
+
+def test_historical_audit_scope_and_export(c, users):
+    from wamith_access.core import event
+
+    (a, _, admin), _, _ = personal(c, users)
+    marker = t.uid()
+    event(c, a.user.id, "version.add", "omit-ref", marker, reason="omit-purpose")
+    query(
+        c,
+        """INSERT INTO access_event(org,action,reference,result,reason,trace)
+        SELECT org,'test','none','ok','',n::text FROM installation
+        CROSS JOIN generate_series(1,305) n""",
+    )
+    recent = admin.audit_trail()
+    assert len(recent) == 300 and marker not in str(recent)
+    assert any(row.trace == marker for row in admin.audit_trail(before=recent[-1].id))
+    matches = admin.audit_trail(marker)
+    assert len(matches) == 1 and matches[0].action == "version.add"
+    assert not admin.audit_trail("%_")
+    redacted = admin.audit_export(marker)
+    assert marker in str(redacted) and "omit-" not in str(redacted)
+    with pytest.raises(PermissionError):
+        a.audit_export(marker)
