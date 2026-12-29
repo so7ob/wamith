@@ -35,16 +35,31 @@ def event(c, actor, action, reference, trace, result="ok", reason=""):
     ).one()
 
 
-def enroll(c, org, person, ldap, kc, role="reader"):
-    if not (
-        person["employee"] == ldap["employee"]
-        and kc["subject"] == person["sub"]
-        and ldap["subject"]
-        and kc["subject"]
+def verified_rows(person, directory=None, realm=None):
+    ldap = kc = None
+    if directory is not None:
+        (ldap,) = [u for u in directory if u["employee"] == person["employee"]]
+    if realm is not None:
+        if not person.get("sub"):
+            raise ValueError("missing approved subject")
+        (kc,) = [u for u in realm if u["subject"] == person["sub"]]
+    return ldap, kc
+
+
+def enroll(c, org, person, ldap, kc, role="reader", provider=None):
+    if ldap is not None and (
+        person["employee"] != ldap["employee"] or not ldap["subject"]
     ):
-        raise ValueError("unverified roster")
-    account = put(c, t.account, org=org, label=ldap["label"], role=role)
+        raise ValueError("unverified directory employee")
+    if kc is not None and (not kc["subject"] or kc["subject"] != person.get("sub")):
+        raise ValueError("unverified realm subject")
+    profile = kc if provider == "Keycloak" or ldap is None else ldap
+    if not profile:
+        raise ValueError("missing active identity")
+    account = put(c, t.account, org=org, label=profile["label"], role=role)
     for issuer, row in [("LDAP", ldap), ("Keycloak", kc)]:
+        if row is None:
+            continue
         bind(
             c,
             account,
@@ -60,29 +75,38 @@ def enroll(c, org, person, ldap, kc, role="reader"):
         org=org,
         a=account,
         e=person["employee"],
-        l=ldap["login"],
-        m=ldap["email"],
-        ok=ldap["enabled"],
+        l=profile["login"],
+        m=profile["email"],
+        ok=profile["enabled"],
     )
     return account
 
 
-def bootstrap(c, employee):
+def bootstrap(c, employee, *, pair=False, nominee_only=False):
     query(c, "SELECT pg_advisory_xact_lock(45001)")
     if query(c, "SELECT org FROM installation").first():
         raise ValueError("already initialized")
     roster = json.loads((p.root() / "roster.json").read_text())
-    directory = p.directory()
-    realm = p.realm()
+    active = p.config().get("initial", "LDAP")
+    if active not in p.ISSUERS:
+        raise ValueError("unknown provider")
+    directory = p.directory() if active == "LDAP" or pair else None
+    realm = p.realm() if active == "Keycloak" or pair else None
     org = put(c, t.organization, name="مختبر وميض")
-    query(c, "INSERT INTO installation(org,provider) VALUES(:org,'LDAP')", org=org)
+    query(
+        c,
+        "INSERT INTO installation(org,provider) VALUES(:org,:active)",
+        org=org,
+        active=active,
+    )
     admin = None
     for person in roster:
-        (ldap,) = [u for u in directory if u["employee"] == person["employee"]]
-        (kc,) = [u for u in realm if u["subject"] == person["sub"]]
         first = person["employee"] == employee
-        a = enroll(c, org, person, ldap, kc, "admin" if first else "reader")
-        if first and ldap["enabled"] and kc["enabled"]:
+        if nominee_only and not first:
+            continue
+        ldap, kc = verified_rows(person, directory, realm)
+        a = enroll(c, org, person, ldap, kc, "admin" if first else "reader", active)
+        if first and all(row["enabled"] for row in (ldap, kc) if row is not None):
             admin = a
     if not admin:
         raise PermissionError()
@@ -147,14 +171,16 @@ def overview(c, provider, broken=False):
     known = query(
         c,
         """SELECT a.account,u.subject,a.employee FROM membership a
-        JOIN installation i ON i.org=a.org JOIN identity u ON u.account=a.account
-        WHERE u.provider=:p AND u.issuer=:issuer ORDER BY a.account""",
+        JOIN installation i ON i.org=a.org LEFT JOIN identity u ON u.account=a.account AND u.org=a.org
+        AND u.provider=:p AND u.issuer=:issuer ORDER BY a.account""",
         p=provider,
         issuer=p.ISSUERS[provider],
     ).all()
     updates = []
     for entry in known:
-        matches = [r for r in external if r["subject"] == entry.subject]
+        matches = [
+            r for r in external if entry.subject and r["subject"] == entry.subject
+        ]
         if len(matches) > 1:
             raise PermissionError()
         e = matches[0] if matches else {}
@@ -220,7 +246,17 @@ if __name__ == "__main__":
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--nominate", required=True)
+    parser.add_argument(
+        "--pair",
+        action="store_true",
+        help="Explicitly verify and link both configured directories during initial import",
+    )
+    parser.add_argument(
+        "--nominee-only",
+        action="store_true",
+        help="Initialize just the nominated administrator",
+    )
     args = parser.parse_args()
     migrate()
     with engine().begin() as c:
-        bootstrap(c, args.nominate)
+        bootstrap(c, args.nominate, pair=args.pair, nominee_only=args.nominee_only)

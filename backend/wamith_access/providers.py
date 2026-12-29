@@ -33,6 +33,8 @@ def client():
 
 
 def directory(login=None, password=None, broken=False):
+    if "base" not in config():
+        raise RuntimeError("directory not configured")
     base = config()["base"]
     if login is not None and (not login.strip() or not password):
         raise PermissionError()
@@ -94,6 +96,8 @@ def directory(login=None, password=None, broken=False):
 
 
 def realm(broken=False):
+    if "client" not in config():
+        raise RuntimeError("realm not configured")
     with client() as h:
         address = ISSUER.replace(":8544", ":8545") if broken else ISSUER
         profile = (

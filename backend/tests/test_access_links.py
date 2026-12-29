@@ -28,7 +28,7 @@ def test_conflict_and_relink(c, users, monkeypatch):
         {**ldap, "subject": "other", "employee": "2"},
         dict(subject="s2"),
     )
-    monkeypatch.setattr(d, "verified", lambda e: (person, ldap, kc))
+    monkeypatch.setattr(d, "verified", lambda e, provider: (person, ldap, kc))
 
     def review(model):
         return d.reconcile(c, u, a, model, "trace")
