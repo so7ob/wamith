@@ -230,7 +230,7 @@ def scan(root):
     rows = []
     counts = Counter()
     dbs = []
-    seen = set()
+    similar = {}
 
     def record(group, key, h, status, why, **details):
         rows.append(
@@ -286,7 +286,11 @@ def scan(root):
             slots=slots,
             unresolved=b.unknown,
         )
-    for scope, path in databases(root / "dbs"):
+    # Scope is independent of traversal order. Never coalesce live requests.
+    priority = {"legacy": 0, "development": 1, "backup": 2, "fixture": 3}
+    for scope, path in sorted(
+        databases(root / "dbs"), key=lambda pair: (priority[pair[0]], pair[1])
+    ):
         counts["sqlite"] += 1
         key = path.relative_to(root).as_posix()
         raw = list(database_rows(path))
@@ -307,24 +311,45 @@ def scan(root):
             target = None
             status = "unknown_owner"
             reason = "no verified owner"
-            if scope == "fixture":
-                status = "test"
-                reason = "isolated fixture"
-            elif h in seen:
-                status = "duplicate"
-                reason = "identical content and source row"
-            elif scope == "backup":
-                status = "archived"
-                reason = "backup only"
-            elif table == "requests":
-                references = links.get(row["id"], set())
-                if len(references) > 1:
+            identity = code([table, [key, row["source_row"]]])
+            # Row offsets identify the original occurrence, not its content.
+            content = code([table, {k: v for k, v in row.items() if k != "source_row"}])
+            previous = similar.get(content)
+            details = {"content": content}
+            if previous:
+                details["similar_source"] = previous
+            if table == "requests":
+                refs = links.get(row["id"], set())
+                direct = row.get("book_id")
+                if direct and refs and refs != {direct}:
+                    status = "conflict"
+                elif len(refs) > 1:
                     status = "ambiguous"
                 else:
-                    status, target = api_link(next(iter(references), None), [], books)
-                reason = "trusted reference" if target else "no trusted book link"
+                    status, target = api_link(
+                        direct or next(iter(refs), None), [], books
+                    )
+                details.update(
+                    link=status, relation=code([direct, sorted(refs, key=str)])
+                )
+                reason = (
+                    "trusted reference"
+                    if target
+                    else "no trusted book link"
+                    if status == "missing"
+                    else status + " book references"
+                )
+            if scope == "fixture":
+                status, reason, target = "test", "isolated fixture", None
+            elif scope == "backup":
+                status = "duplicate" if previous else "archived"
+                reason = "backup copy" if previous else "backup only"
+                target = None
+            elif table != "requests" and previous:
+                status = "duplicate"
+                reason = "same table and content"
             if scope != "fixture":
-                seen.add(h)
+                similar.setdefault(content, identity)
             if scope == "development":
                 if table == "operations":
                     counts["operations"] += 1
@@ -341,6 +366,7 @@ def scan(root):
                 reason,
                 scope=scope,
                 db=code(key),
+                **details,
                 **({"book_key": code(["books", target])} if target else {}),
             )
     summary = dict(counts)
