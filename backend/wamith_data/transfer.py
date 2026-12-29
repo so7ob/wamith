@@ -243,6 +243,78 @@ def audit_pages(c, book, document):
     return sorted(report, key=lambda x: x["slot"])
 
 
+def resolve_request(c, org, row):
+    if "book_key" not in row:
+        return None
+    return c.execute(
+        sa.select(t.document.c.id)
+        .join(t.source, t.document.c.source == t.source.c.id)
+        .where(
+            t.source.c.org == org,
+            t.source.c.origin == "books",
+            t.source.c.source_key == row["book_key"],
+        )
+    ).scalar_one()
+
+
+def review_retained(c, org, row, mapping):
+    if row["group"] == "books":
+        return mapping.document
+    live = row["group"] == "requests" and row["scope"] == "development"
+    target = resolve_request(c, org, row) if live else None
+    previous = {
+        "classification": mapping.classification,
+        "document": mapping.document,
+        "reason": mapping.evidence["reason"],
+    }
+    changed = (mapping.classification, mapping.document) != (row["status"], target)
+    if live:
+        req = c.execute(
+            sa.select(t.request).where(
+                t.request.c.org == org, t.request.c.source == mapping.source
+            )
+        ).one()
+        if (req.status, req.document) != (row["status"], target):
+            changed = True
+            previous.update(
+                request=req.id, request_document=req.document, request_status=req.status
+            )
+            c.execute(
+                t.request.update()
+                .where(t.request.c.id == req.id)
+                .values(document=target, status=row["status"])
+            )
+    if changed:
+        evidence = {
+            **mapping.evidence,
+            "history": [*mapping.evidence.get("history", []), previous],
+            "reason": row["reason"],
+            "decision": decision(row),
+        }
+        c.execute(
+            t.match.update()
+            .where(t.match.c.id == mapping.id)
+            .values(classification=row["status"], document=target, evidence=evidence)
+        )
+    return target
+
+
+def decision(row):
+    return {
+        k: row[k]
+        for k in (
+            "scope",
+            "db",
+            "content",
+            "similar_source",
+            "link",
+            "relation",
+            "book_key",
+        )
+        if k in row
+    }
+
+
 def apply(root, expected, org, *, interrupt_after=None):
     root = Path(root).resolve(strict=True)
     plan = scan(root)
@@ -291,9 +363,8 @@ def apply(root, expected, org, *, interrupt_after=None):
                 ):
                     store.read(a)
                     verified.add(a.id)
-                if (
-                    verified != set(mapping.evidence["artifacts"])
-                    or mapping.classification != row["status"]
+                if verified != set(mapping.evidence["artifacts"]) or (
+                    key in books and mapping.classification != row["status"]
                 ):
                     raise ValueError("existing mapping needs reconciliation")
                 if key in books and mapping.document:
@@ -319,7 +390,8 @@ def apply(root, expected, org, *, interrupt_after=None):
                             (key, source.id, mapping.document, "quarantined")
                         )
                         continue
-                processed.append((key, source.id, mapping.document, "retained"))
+                target = review_retained(c, org, row, mapping)
+                processed.append((key, source.id, target, "retained"))
                 continue
             source = put(
                 c,
@@ -365,16 +437,7 @@ def apply(root, expected, org, *, interrupt_after=None):
                 archive = {}
                 files.add(store.save(c, org, None, "quarantine", encode(raw[key])))
                 if row["group"] == "requests" and row["scope"] == "development":
-                    if "book_key" in row:
-                        target = c.execute(
-                            sa.select(t.document.c.id)
-                            .join(t.source, t.document.c.source == src.id)
-                            .where(
-                                src.org == org,
-                                src.origin == "books",
-                                src.source_key == row["book_key"],
-                            )
-                        ).scalar_one()
+                    target = resolve_request(c, org, row)
                     put(
                         c,
                         t.request,
@@ -394,6 +457,7 @@ def apply(root, expected, org, *, interrupt_after=None):
                     "reason": row["reason"],
                     "archive": archive,
                     "artifacts": sorted(files),
+                    "decision": decision(row),
                     **(
                         {"slots": row["slots"], "unresolved": row["unresolved"]}
                         if key in books

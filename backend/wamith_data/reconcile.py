@@ -35,8 +35,14 @@ def snapshot(c, store):
         if not set(row.evidence["archive"].values()) <= active.keys():
             raise ValueError("archive missing")
     for stmt in [
+        """SELECT count(*) FROM api_request a LEFT JOIN reconciliation m ON m.source=a.source
+        JOIN import_source s ON s.id=a.source WHERE m.id IS NULL OR a.status<>m.classification
+        OR s.origin<>'requests' OR a.document IS DISTINCT FROM m.document OR (a.status='matched')<>(a.document IS NOT NULL)""",
         "SELECT count(*) FROM document WHERE owner IS NULL AND source IS NULL",
         "SELECT count(*) FROM import_source s LEFT JOIN reconciliation r ON r.source=s.id WHERE r.id IS NULL",
+        """SELECT count(*) FROM api_request a LEFT JOIN reconciliation m ON m.source=a.source
+        JOIN import_source s ON s.id=a.source WHERE m.id IS NULL OR a.status<>m.classification
+        OR s.origin<>'requests' OR a.document IS DISTINCT FROM m.document OR (a.status='matched')<>(a.document IS NOT NULL)""",
         "SELECT count(*) FROM document d JOIN artifact a ON d.original=a.id WHERE d.owner IS DISTINCT FROM a.owner",
         "SELECT count(*) FROM artifact WHERE object_key LIKE '%:%' OR object_key LIKE '/%'",
         "SELECT count(*) FROM reconciliation WHERE classification IN ('missing','test','duplicate') AND document IS NOT NULL",
