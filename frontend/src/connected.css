@@ -172,3 +172,51 @@
 .connected .rail4 button {
   scroll-margin: 12px;
 }
+.connected .spread4 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin: auto;
+  gap: 16px;
+  max-width: 1040px;
+}
+.spread4 .surface {
+  width: 100%;
+  align-self: start;
+}
+.connected .version4,
+.line4 {
+  display: flex;
+  justify-content: flex-start;
+  text-align: right;
+  width: 100%;
+  border-radius: 12px;
+  background: var(--sub);
+  margin: 10px 0;
+  padding: 16px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.connected .version4 svg {
+  flex-shrink: 0;
+  color: var(--blue);
+}
+.line4 {
+  display: block;
+  border-inline-start: 4px solid var(--blue);
+}
+.line4 p {
+  font-family: Naskh, Wamith, serif;
+  font-size: 1.32rem;
+}
+.connected a {
+  color: var(--blue);
+}
+.connected textarea {
+  resize: vertical;
+}
+@media (max-width: 900px) {
+  .connected .spread4 {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+}

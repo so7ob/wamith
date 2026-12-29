@@ -1,3 +1,4 @@
+import { Library } from './Library4'
 import { Rights, Roles } from './Roles4'
 import { Directory } from './Directory4'
 import { useState, useEffect } from 'react'
@@ -131,6 +132,7 @@ function Signin({ mode }: { mode: string }) {
               const body = Object.fromEntries(new FormData(f))
               f.reset()
               await request('ldap', body)
+              directoryChange.postMessage('login')
               location.replace('/')
             } else
               location.assign(
@@ -192,6 +194,7 @@ function Workspace({ user }: { user: User }) {
   const [page, go] = useState('account')
   const menu = [
     ['account', 'الملف الشخصي'],
+    ['books', 'مكتبتي'],
     ...(user.role === 'admin'
       ? [
           ['users', 'المستخدمون'],
@@ -228,6 +231,7 @@ function Workspace({ user }: { user: User }) {
           onClick={async () => {
             try {
               await request('logout', {})
+              directoryChange.postMessage('logout')
               location.replace('/')
             } catch (e) {
               report(message(e))
@@ -265,6 +269,7 @@ function Workspace({ user }: { user: User }) {
         {['users', 'entities', 'links'].includes(page) && (
           <Directory key={page} page={page} user={user} />
         )}
+        {page === 'books' && <Library user={user} />}
         {page === 'roles' && <Roles user={user} />}
         {page === 'account' && <Rights />}
         {page === 'provider' && <Provider user={user} />}
@@ -273,6 +278,11 @@ function Workspace({ user }: { user: User }) {
   )
 }
 
+const directoryChange = new BroadcastChannel('wamith-session')
+directoryChange.onmessage = () => {
+  document.getElementById('root')?.replaceChildren()
+  location.replace('/')
+}
 function Connected() {
   const [dark, toggle] = useState(false)
   const [mode, set] = useState('')
