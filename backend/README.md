@@ -86,3 +86,22 @@ The connector screen selects server-configured destinations. Recheck status
 before activating and synchronize after directory changes. Provider switches
 invalidate all local sessions. Logout terminates the application session,
 and the next OIDC flow explicitly requests fresh authentication.
+
+### Local authority and recovery
+
+Only the offline lab operator may initialize the installation. Validate the
+institutional roster and both independent subjects before nomination. The
+database installation lock and singleton prevent repeated bootstrap. No
+first-visitor privilege is granted. Keep a second verified administrator for
+recovery. That administrator can revoke sessions, correct affiliation, reactivate
+a member or approve a verified subject replacement using a decision reference.
+If all administrators are locked out, freeze writes, preserve the incident
+snapshot and restore the last verified matching database, connector and object
+snapshot in isolation. Recheck subjects, revoke pre-incident sessions, reconcile
+later work and review the event trail before resuming. Never clear installation
+to repeat enrollment. Directory groups convey no local permissions.
+
+Local delegations enable only the corresponding scope check. Future approval,
+finance and technical operations require their own checks. A model grant takes
+effect for a premium user. Reader access stays limited to the default model.
+Every policy change invalidates existing sessions of the affected account.

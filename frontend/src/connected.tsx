@@ -1,3 +1,4 @@
+import { Rights, Roles } from './Roles4'
 import { Directory } from './Directory4'
 import { useState, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -194,6 +195,7 @@ function Workspace({ user }: { user: User }) {
     ...(user.role === 'admin'
       ? [
           ['users', 'المستخدمون'],
+          ['roles', 'الأدوار والصلاحيات'],
           ['links', 'مطابقة الهويات'],
           ['entities', 'الشركات والفروع'],
           ['provider', 'الدليل والمصادقة'],
@@ -263,6 +265,8 @@ function Workspace({ user }: { user: User }) {
         {['users', 'entities', 'links'].includes(page) && (
           <Directory key={page} page={page} user={user} />
         )}
+        {page === 'roles' && <Roles user={user} />}
+        {page === 'account' && <Rights />}
         {page === 'provider' && <Provider user={user} />}
       </div>
     </div>
