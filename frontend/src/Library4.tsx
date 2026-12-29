@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { FileText, ArrowRight, BookOpen, Save, Download } from 'lucide-react'
 import { request, User, message } from './gateway'
 
@@ -79,6 +79,8 @@ function Reader({
   const [compareDraft, draftMode] = useState(false)
   const [body, write] = useState('')
   const [parent, pick] = useState<string>()
+  const sending = useRef(false)
+  const attempts = useRef(new Map<string, string>())
   const selected = sheet?.versions.find((v) => v.id === parent)
   async function comparePage(draft: boolean) {
     if (!sheet || busy) return
@@ -118,6 +120,7 @@ function Reader({
         return
       }
       const s = await request<Sheet>(prefix + '/pages/' + page + suffix)
+      attempts.current.clear()
       open(s)
       pick(undefined)
       write(s.lines.map((l) => l.text ?? '').join('\n'))
@@ -130,27 +133,54 @@ function Reader({
   useEffect(() => {
     load()
   }, [])
-  async function save() {
-    if (!sheet || busy) return
+  async function save(): Promise<boolean> {
+    if (!sheet || busy || sending.current || !body.trim()) return false
+    sending.current = true
     wait(true)
+    report('')
+    const url = prefix + '/pages/' + sheet.page
+    const intent = JSON.stringify([user.id, url, parent, body])
     try {
-      await request(prefix + '/pages/' + sheet.page + '/versions', {
+      // Retain the exact request identity while its commit is uncertain.
+      const operation = attempts.current.get(intent) ?? crypto.randomUUID()
+      attempts.current.set(intent, operation)
+      const { id } = await request<{ id: string }>(url + '/versions', {
         text: body,
-        operation: crypto.randomUUID(),
+        operation,
         parent,
       })
-      await load(sheet.page)
-      report('حُفظت نسخة مستقلة')
+      attempts.current.clear()
+      pick(id)
+      view(undefined)
+      const saved = { id, provenance: 'connected', body: { text: body } }
+      open({
+        ...sheet,
+        versions: [...sheet.versions.filter((v) => v.id !== id), saved],
+      })
+      try {
+        const current = await request<Sheet>(url)
+        if (
+          !current.versions.some((v) => v.id === id && versionText(v) === body)
+        )
+          throw Error()
+        open(current)
+        report('حُفظت نسخة مستقلة')
+      } catch {
+        report('حُفظت نسخة مستقلة · تعذر تحديث العرض')
+      }
+      return true
     } catch (e) {
       report(message(e))
+      return false
     } finally {
+      sending.current = false
       wait(false)
     }
   }
   return (
     <>
       <div className="surface">
-        <button onClick={back}>
+        <button disabled={busy} onClick={back}>
           <ArrowRight size={16} />
           عودة إلى المكتبة
         </button>
@@ -304,6 +334,7 @@ function Reader({
             {sheet.versions.map((v) => (
               <button
                 className="version4"
+                disabled={busy}
                 key={v.id}
                 aria-pressed={v.id === parent}
                 onClick={() => {
@@ -329,6 +360,7 @@ function Reader({
                 <label>
                   نص النسخة الجديدة
                   <textarea
+                    disabled={busy}
                     rows={4}
                     value={body}
                     onChange={(e) => write(e.target.value)}
