@@ -54,9 +54,9 @@ def resume(c, store, actor, job_id, process, limit=None):
     return [r.number for r in selected]
 
 
-def results(c, store, actor, job):
+def results(c, store, actor, job, reason=""):
     record = c.execute(select(t.job).where(t.job.c.id == job)).one()
-    access(c, actor, record.document)
+    doc = access(c, actor, record.document, reason=reason)
     rows = c.execute(
         select(t.artifact, t.page.c.number)
         .select_from(t.unit)
@@ -65,7 +65,10 @@ def results(c, store, actor, job):
         .where(
             t.unit.c.job == job,
             t.unit.c.state == "complete",
-            t.artifact.c.owner == actor,
+            t.artifact.c.owner.is_not_distinct_from(doc.owner),
+            t.artifact.c.org == doc.org,
+            t.artifact.c.bucket == "results",
+            t.unit.c.document == doc.id,
         )
     )
     return {r.number: store.read(r) for r in rows}

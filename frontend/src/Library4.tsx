@@ -28,9 +28,11 @@ type Compare = {
 function Reader({
   user,
   entry,
+  reason,
   back,
 }: {
   user: User
+  reason: string
   entry: Entry
   back: () => void
 }) {
@@ -41,6 +43,12 @@ function Reader({
   const [compare, view] = useState<Compare>()
   const [body, write] = useState('')
   const [parent, pick] = useState<string>()
+  const suffix = reason ? '?reason=' + reason : ''
+  const [files, related] = useState<{
+    attachments: { id: string; format: string }[]
+    drafts: { body: { text?: string } }[]
+  }>()
+  const [result, details] = useState<Record<string, string>>()
   const prefix = 'books/' + entry.id
   async function load(page?: string) {
     wait(true)
@@ -48,15 +56,16 @@ function Reader({
     view(undefined)
     try {
       if (!page) {
-        const d = await request<Detail>(prefix)
+        const d = await request<Detail>(prefix + suffix)
         set(d)
+        related(await request(prefix + '/related' + suffix))
         page = d.pages[0]?.id
       }
       if (!page) {
         report('لا تتوفر قراءة لهذه الصفحة')
         return
       }
-      const s = await request<Sheet>(prefix + '/pages/' + page)
+      const s = await request<Sheet>(prefix + '/pages/' + page + suffix)
       open(s)
       pick(undefined)
       write(s.lines.map((l) => l.text ?? '').join('\n'))
@@ -93,7 +102,7 @@ function Reader({
           <ArrowRight size={16} />
           عودة إلى المكتبة
         </button>
-        <h1>{entry.title}</h1>
+        <h1>{doc?.title ?? entry.title}</h1>
         <div className="tools4">
           {doc?.pages.map((p) => (
             <button
@@ -106,12 +115,76 @@ function Reader({
             </button>
           ))}
           {doc && (
-            <a href={'/api/v1/' + prefix + '/original'} download>
+            <a href={'/api/v1/' + prefix + '/original' + suffix} download>
               <Download size={16} /> تنزيل الأصل
             </a>
           )}
         </div>
+        {sheet && doc && (
+          <details>
+            <summary>المرفقات والمهام والمسودات</summary>
+            <div className="tools4">
+              {['image', 'thumbnail'].map((k) => (
+                <a
+                  key={k}
+                  download
+                  href={
+                    '/api/v1/' +
+                    prefix +
+                    '/media/' +
+                    k +
+                    '/' +
+                    sheet.page +
+                    suffix
+                  }
+                >
+                  {k === 'image' ? 'صورة الصفحة' : 'المصغّرة'}
+                </a>
+              ))}
+              {files?.attachments.map((f) => (
+                <a
+                  key={f.id}
+                  download
+                  href={
+                    '/api/v1/' + prefix + '/media/attachment/' + f.id + suffix
+                  }
+                >
+                  مرفق {f.format}
+                </a>
+              ))}
+              {doc.jobs.map((j) => (
+                <button
+                  key={j.id}
+                  onClick={() =>
+                    request<Record<string, string>>(
+                      prefix + '/jobs/' + j.id + suffix,
+                    )
+                      .then(details)
+                      .catch((e) => report(message(e)))
+                  }
+                >
+                  نتيجة المهمة
+                </button>
+              ))}
+            </div>
+            {result &&
+              Object.entries(result).map(([k, v]) => (
+                <p key={k}>
+                  صفحة {k} · {v}
+                </p>
+              ))}
+            {files?.drafts.map((d, i) => (
+              <p key={i}>{d.body.text || 'مسودة محفوظة'}</p>
+            ))}
+          </details>
+        )}
         {status && <p role="status">{status}</p>}
+        {!doc && status && (
+          <details>
+            <summary>مساعدة الوصول</summary>
+            <p>تحقق من الحساب أو زوّد مسؤول الجهة برقم التتبع.</p>
+          </details>
+        )}
         {busy && <p>جارٍ التحميل…</p>}
       </div>
       {sheet && doc && (
@@ -135,7 +208,9 @@ function Reader({
             {user.role !== 'reader' && (
               <button
                 onClick={() =>
-                  request<Compare>(prefix + '/pages/' + sheet.page + '/compare')
+                  request<Compare>(
+                    prefix + '/pages/' + sheet.page + '/compare' + suffix,
+                  )
                     .then(view)
                     .catch((e) => report(message(e)))
                 }
@@ -171,7 +246,15 @@ function Reader({
                 {v.body.text ?? 'نسخة محفوظة'}
               </button>
             ))}
-            {doc.editable && (
+            {parent && (
+              <a
+                download
+                href={'/api/v1/' + prefix + '/export/' + parent + suffix}
+              >
+                تصدير النسخة المحددة JSON
+              </a>
+            )}
+            {doc.editable && !reason && (
               <>
                 <label>
                   نص النسخة الجديدة
@@ -197,27 +280,98 @@ function Reader({
     </>
   )
 }
-export function Library({ user }: { user: User }) {
+export function Library({
+  user,
+  inspect = false,
+}: {
+  user: User
+  inspect?: boolean
+}) {
+  const [reason, justify] = useState('')
+  const [deleted, toggle] = useState(false)
+  const [chosen, check] = useState<string[]>([])
+  async function change() {
+    try {
+      await request('trash', { keys: chosen, deleted: !deleted })
+      check([])
+      await load()
+    } catch (e) {
+      report(message(e))
+    }
+  }
   const [search, edit] = useState('')
-  const [item, select] = useState<Entry>()
+  const [item, select] = useState<Entry | undefined>(() => {
+    const match = /^#book\/([a-zA-Z0-9-]{1,80})$/.exec(location.hash)
+    return !inspect && match
+      ? { id: match[1], title: '', deleted: false }
+      : undefined
+  })
   const [list, show] = useState<{ items: Entry[]; total: number }>()
   const [error, report] = useState('')
   async function load() {
     report('')
     try {
-      show(await request('books?q=' + encodeURIComponent(search)))
+      show(undefined)
+      check([])
+      if (inspect && !reason) return
+      show(
+        await request(
+          (inspect ? 'inspection?reason=' + reason + '&' : 'books?') +
+            'deleted=' +
+            deleted +
+            '&q=' +
+            encodeURIComponent(search),
+        ),
+      )
     } catch (e) {
       report(message(e))
     }
   }
   useEffect(() => {
     load()
-  }, [])
+  }, [reason, deleted])
   if (item)
-    return <Reader user={user} entry={item} back={() => select(undefined)} />
+    return (
+      <Reader
+        reason={reason}
+        user={user}
+        entry={item}
+        back={() => {
+          history.replaceState(null, '', '/')
+          select(undefined)
+        }}
+      />
+    )
   return (
     <section className="surface">
-      <h1>مكتبتي</h1>
+      <h1>{inspect ? 'اطلاع الإدارة' : 'مكتبتي'}</h1>
+      {inspect && (
+        <label>
+          سبب الاطلاع المسجّل
+          <select
+            value={reason}
+            onChange={(e) => {
+              show(undefined)
+              justify(e.target.value)
+            }}
+          >
+            <option value="">حدّد السبب</option>
+            <option value="support">دعم المستخدم</option>
+            <option value="quality">فحص الجودة</option>
+            <option value="incident">متابعة بلاغ</option>
+          </select>
+        </label>
+      )}
+      <div className="tools4">
+        <button aria-pressed={deleted} onClick={() => toggle(!deleted)}>
+          {deleted ? 'المستندات الحالية' : 'المحذوفات'}
+        </button>
+        {!inspect && chosen.length > 0 && (
+          <button onClick={change}>
+            {deleted ? 'استعادة المحدد' : 'نقل المحدد إلى المحذوفات'}
+          </button>
+        )}
+      </div>
       <form
         className="tools4"
         onSubmit={(e) => {
@@ -240,15 +394,39 @@ export function Library({ user }: { user: User }) {
         <>
           <p>عدد المستندات · {list.total}</p>
           {list.items.map((x) => (
-            <button key={x.id} className="version4" onClick={() => select(x)}>
-              <BookOpen size={19} />
-              {x.title}
-            </button>
+            <div key={x.id} className="book4">
+              {!inspect && (
+                <input
+                  type="checkbox"
+                  aria-label={'تحديد ' + x.title}
+                  checked={chosen.includes(x.id)}
+                  onChange={(e) =>
+                    check(
+                      e.target.checked
+                        ? [...chosen, x.id]
+                        : chosen.filter((k) => k !== x.id),
+                    )
+                  }
+                />
+              )}
+              <button
+                disabled={deleted}
+                className="version4"
+                onClick={() => select(x)}
+              >
+                <BookOpen size={19} />
+                {x.title}
+              </button>
+            </div>
           ))}
           {!list.total && <p>لا توجد مستندات مطابقة.</p>}
         </>
       ) : (
-        <p>جارٍ تحميل المكتبة…</p>
+        <p>
+          {inspect && !reason
+            ? 'اختر سببًا لفتح سجلات الجهة.'
+            : 'جارٍ تحميل المكتبة…'}
+        </p>
       )}
     </section>
   )

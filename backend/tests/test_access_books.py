@@ -54,3 +54,67 @@ def test_page_version(c, users):
     ]:
         with pytest.raises(PermissionError):
             action()
+
+
+def test_inspection_and_bulk(c, users):
+    from sqlalchemy.exc import DBAPIError
+
+    (a, b, admin), (doc, page), (foreign, other) = personal(c, users)
+    with pytest.raises(PermissionError):
+        a.search(reason="support")
+    assert admin.search(reason="support")["total"] == 2
+    assert admin.page(doc, page, "quality")["page"] == page
+    with pytest.raises(PermissionError):
+        a.trash([doc, foreign], True)
+    assert a.search()["total"] == 1
+    assert a.trash([doc, doc], True) == {"updated": 1}
+    assert not a.search()["items"] and a.search(deleted=True)["total"] == 1
+    with pytest.raises(PermissionError):
+        a.details(doc)
+    with pytest.raises(PermissionError):
+        b.trash([doc], False)
+    a.trash([doc], False)
+    assert admin.audit_trail()
+    with pytest.raises(DBAPIError), c.begin_nested():
+        query(c, "DELETE FROM access_event WHERE org=:o", o=users[0])
+    assert admin.audit_trail()
+
+
+def test_audited_results_follow_document_owner(c, users, tmp_path):
+    from wamith_data.recovery import results
+    from wamith_data.storage import initialize
+
+    (a, b, admin), (doc, page), _ = personal(c, users)
+    org = users[0]
+    store = initialize(tmp_path / "data")
+    model = put(c, t.model, org=org, name="reader", version="1", purpose="reader")
+    job = put(
+        c, t.job, org=org, document=doc, model=model, token="unit", state="complete"
+    )
+    r = store.save(c, org, a.user.id, "results", b"sample")
+    put(
+        c, t.unit, org=org, document=doc, job=job, page=page, state="complete", result=r
+    )
+    for u in [b, admin]:
+        with pytest.raises(PermissionError):
+            results(c, store, u.user.id, job)
+    assert (
+        results(c, store, admin.user.id, job, "support")
+        == results(c, store, a.user.id, job)
+        == {1: b"sample"}
+    )
+    assert (
+        query(c, "SELECT action FROM audit WHERE document=:k", k=doc).one().action
+        == "inspect"
+    )
+
+
+def test_audit_failure_denies_delivery(c, users, monkeypatch):
+    (a, *_), (doc, page), _ = personal(c, users)
+
+    def failed(*args, **kwargs):
+        raise RuntimeError("unavailable")
+
+    monkeypatch.setattr("wamith_access.books.event", failed)
+    with pytest.raises(RuntimeError):
+        a.page(doc, page)

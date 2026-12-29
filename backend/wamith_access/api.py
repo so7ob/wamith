@@ -101,7 +101,13 @@ async def request(r: Request, call_next):
                     c,
                     r.state.actor,
                     getattr(route, "name", "reject"),
-                    "request",
+                    sha(
+                        str(
+                            r.path_params.get(
+                                "key", r.path_params.get("account", "request")
+                            )
+                        )
+                    )[:24],
                     r.state.trace,
                     "denied",
                     str(status),

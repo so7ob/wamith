@@ -159,3 +159,89 @@ class Library:
     def original(self, key, reason=""):
         self.audit("original.read", key, reason)
         return Store().open_original(self.c, self.user.id, key, reason)
+
+    def related(self, key, reason=""):
+        self.checked(key, "related.read", reason)
+        return {
+            kind: query(self.c, sql, d=key).all()
+            for kind, sql in {
+                "attachments": "SELECT id,format FROM export WHERE document=:d",
+                "drafts": "SELECT page,body FROM draft WHERE document=:d",
+                "jobs": "SELECT id,state FROM job WHERE document=:d",
+            }.items()
+        }
+
+    def media(self, key, child, kind, reason=""):
+        doc = self.checked(key, kind + ".read", reason)
+        if kind == "attachment":
+            reference = t.export.c.file
+            group = "exports"
+        elif kind == "image":
+            reference = t.page.c.image
+            group = "pages"
+        elif kind == "thumbnail":
+            reference = t.page.c.thumbnail
+            group = "thumbnails"
+        else:
+            raise PermissionError()
+        row = self.c.execute(
+            select(t.artifact)
+            .join(reference.table, reference == t.artifact.c.id)
+            .where(
+                reference.table.c.document == key,
+                reference.table.c.id == child,
+                t.artifact.c.org == doc.org,
+                t.artifact.c.owner.is_not_distinct_from(doc.owner),
+                t.artifact.c.bucket == group,
+            )
+        ).one_or_none()
+        if not row:
+            raise PermissionError()
+        return Store().read(row)
+
+    def results(self, key, job, reason=""):
+        from wamith_data.recovery import results
+
+        if not query(
+            self.c, "SELECT id FROM job WHERE id=:j AND document=:d", j=job, d=key
+        ).first():
+            raise PermissionError()
+        data = results(self.c, Store(), self.user.id, job, reason)
+        self.audit("results.read", key, reason)
+        return {n: body.decode() for n, body in data.items()}
+
+    def export(self, key, version, reason=""):
+        self.checked(key, "export", reason)
+        item = query(
+            self.c,
+            "SELECT body FROM revision WHERE document=:d AND id=:v",
+            d=key,
+            v=version,
+        ).first()
+        if not item:
+            raise PermissionError()
+        return item.body
+
+    def trash(self, keys, deleted):
+        from wamith_data.library import trash
+
+        # Authorize the entire operation before the first update.
+        for key in sorted(set(keys)):
+            lock(self.c, "trash/" + key)
+            self.checked(
+                key, "trash" if deleted else "restore", edit=True, deleted=not deleted
+            )
+        for key in set(keys):
+            trash(self.c, self.user.id, key, deleted)
+        return {"updated": len(set(keys))}
+
+    def audit_trail(self):
+        if self.user.role != "admin":
+            raise PermissionError()
+        self.audit("audit.read", self.user.org)
+        return query(
+            self.c,
+            """SELECT id,at,org,actor,action,reference,result,reason,trace FROM access_event
+             WHERE org=:org ORDER BY id DESC LIMIT 300""",
+            org=self.user.org,
+        ).all()

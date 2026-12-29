@@ -1,3 +1,4 @@
+import { Audit } from './Audit4'
 import { Library } from './Library4'
 import { Rights, Roles } from './Roles4'
 import { Directory } from './Directory4'
@@ -175,6 +176,12 @@ function Signin({ mode }: { mode: string }) {
         {error && <p role="alert">{error}</p>}
         <details>
           <summary>مساعدة الدخول</summary>
+          {mode === 'Keycloak' && (
+            <p>
+              الخروج ينهي جلسة وميض. لاستخدام حساب آخر اختر تغيير الحساب في صفحة
+              المزوّد.
+            </p>
+          )}
           <p>
             تواصل مع مسؤول الدليل في جهتك واذكر رقم التتبع دون إرسال كلمة
             المرور.
@@ -191,13 +198,17 @@ function Signin({ mode }: { mode: string }) {
 }
 
 function Workspace({ user }: { user: User }) {
-  const [page, go] = useState('account')
+  const [page, go] = useState(
+    location.hash.startsWith('#book/') ? 'books' : 'account',
+  )
   const menu = [
     ['account', 'الملف الشخصي'],
     ['books', 'مكتبتي'],
     ...(user.role === 'admin'
       ? [
+          ['inspect', 'اطلاع الإدارة'],
           ['users', 'المستخدمون'],
+          ['audit', 'سجل التدقيق'],
           ['roles', 'الأدوار والصلاحيات'],
           ['links', 'مطابقة الهويات'],
           ['entities', 'الشركات والفروع'],
@@ -214,7 +225,10 @@ function Workspace({ user }: { user: User }) {
           <button
             key={k}
             aria-current={page === k ? 'page' : undefined}
-            onClick={() => go(k)}
+            onClick={() => {
+              history.replaceState(null, '', '/')
+              go(k)
+            }}
           >
             {k === 'account' ? (
               <UserRound size={17} />
@@ -242,7 +256,7 @@ function Workspace({ user }: { user: User }) {
           خروج
         </button>
       </div>
-      <div className="content4">
+      <div className="content4" key={page}>
         {error && <p role="alert">{error}</p>}
         {page === 'account' && (
           <div className="surface">
@@ -270,6 +284,8 @@ function Workspace({ user }: { user: User }) {
           <Directory key={page} page={page} user={user} />
         )}
         {page === 'books' && <Library user={user} />}
+        {page === 'inspect' && <Library user={user} inspect />}
+        {page === 'audit' && <Audit />}
         {page === 'roles' && <Roles user={user} />}
         {page === 'account' && <Rights />}
         {page === 'provider' && <Provider user={user} />}
