@@ -11,6 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from wamith_data.database import engine
 from . import core as service, providers as p
 from .core import query, setting, event, sha
+from . import directory
 
 app = FastAPI(title="Wamith", version="1.0", docs_url=None, redoc_url=None)
 api = APIRouter(
@@ -275,4 +276,5 @@ def sync(r: Request):
     return service.activate(r.state.c, u, u.provider, r.state.trace)
 
 
+directory.register(api, actor)
 app.include_router(api)

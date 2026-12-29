@@ -1,3 +1,4 @@
+import { Directory } from './Directory4'
 import { useState, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
@@ -190,7 +191,14 @@ function Workspace({ user }: { user: User }) {
   const [page, go] = useState('account')
   const menu = [
     ['account', 'الملف الشخصي'],
-    ...(user.role === 'admin' ? [['provider', 'الدليل والمصادقة']] : []),
+    ...(user.role === 'admin'
+      ? [
+          ['users', 'المستخدمون'],
+          ['links', 'مطابقة الهويات'],
+          ['entities', 'الشركات والفروع'],
+          ['provider', 'الدليل والمصادقة'],
+        ]
+      : []),
   ]
   const [error, report] = useState('')
   return (
@@ -237,6 +245,7 @@ function Workspace({ user }: { user: User }) {
             {[
               ['معرّف وميض', user.id],
               ['الرقم الوظيفي', user.employee],
+              ['الفرع', user.branch || 'غير مسند'],
               ['حساب الجهة', user.login],
               ['البريد', user.email],
               ['الدخول', user.provider],
@@ -250,6 +259,9 @@ function Workspace({ user }: { user: User }) {
               </p>
             ))}
           </div>
+        )}
+        {['users', 'entities', 'links'].includes(page) && (
+          <Directory key={page} page={page} user={user} />
         )}
         {page === 'provider' && <Provider user={user} />}
       </div>
