@@ -1,0 +1,643 @@
+import { useEffect, useState } from 'react'
+import { request, message, User } from './gateway'
+import { Bell, Activity, Download, RefreshCw, Save } from 'lucide-react'
+export const states: Record<string, string> = {
+  waiting: 'في الانتظار',
+  running: 'قيد المعالجة',
+  complete: 'المكتملة',
+  partial: 'الجزئية',
+  failed: 'المتعثرة',
+  cancelled: 'الملغاة',
+  held: 'معلّقة',
+  leased: 'جارٍ العمل',
+  pending: 'بانتظار عامل',
+}
+export const kinds: Record<string, string> = {
+  read: 'قراءة',
+  export: 'تصدير',
+  integration: 'تكامل',
+  training: 'تدريب',
+}
+export function time(value: string) {
+  return new Date(value).toLocaleString('ar')
+}
+export function download(filename: string, raw: string, type = 'text/plain') {
+  const a = document.createElement('a')
+  a.href = URL.createObjectURL(
+    new Blob([raw], { type: type + ';charset=UTF-8' }),
+  )
+  a.download = filename
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000)
+}
+export function csv(file: string, values: (string | number)[][]) {
+  download(
+    file,
+    '\ufeff' +
+      values
+        .map((row) =>
+          row
+            .map((value) => {
+              let v = String(value)
+              if (/^[\s]*[=+@-]/.test(v)) v = "'" + v
+              return '"' + v.replaceAll('"', '""') + '"'
+            })
+            .join(','),
+        )
+        .join('\r\n'),
+    'text/csv',
+  )
+}
+type Budget = {
+  account: string
+  limit_bytes: number | null
+  used: number
+  reserved: number
+  physical: number
+  available: number
+  limit: number
+}
+export function Usage({ data }: { data: Budget }) {
+  return (
+    <>
+      <div className="counts5">
+        {Object.entries({
+          الحصة: data.limit,
+          المستخدم: data.used,
+          المحجوز: data.reserved,
+          المتاح: data.available,
+          الفعلي: data.physical,
+        }).map(([name, n]) => (
+          <div key={name}>
+            {name}
+            <br />
+            <bdi>{n.toLocaleString('en')} بايت</bdi>
+          </div>
+        ))}
+      </div>
+      <small>
+        الجيجابايت مليار بايت. تُحتسب البصمة مرة لكل مالك، ويشمل الفعلي النسخ بين
+        مساحات الحفظ. تُحجز 65,536 بايت للوحدة ثم يُحتسب الحجم الفعلي.
+      </small>
+    </>
+  )
+}
+type Limit = { gb: number; pages: number; parallel: number }
+type Policy = {
+  reader: Limit
+  premium: Limit
+  admin: Limit
+  start: string
+  end: string
+  order: string
+  rotate: boolean
+  alert: boolean
+  pause: boolean
+  zone: string
+  threshold: number
+}
+export function Limits({
+  employee,
+  back,
+}: {
+  employee: string
+  back: () => void
+}) {
+  const [list, set] = useState<User[]>([])
+  const [member, pick] = useState(employee)
+  const [data, show] = useState<Budget>()
+  const [policy, edit] = useState<Policy>()
+  const [note, say] = useState('')
+  const [history, audit] = useState<
+    { at: string; actor: string; previous: Policy; settings: Policy }[]
+  >([])
+  const [busy, wait] = useState(false)
+  useEffect(() => {
+    request<{ members: User[] }>('directory')
+      .then((v) => set(v.members))
+      .catch((e) => say(message(e)))
+    request<Policy>('policy')
+      .then(edit)
+      .catch((e) => say(message(e)))
+  }, [])
+  useEffect(() => {
+    let active = true
+    show(undefined)
+    if (member)
+      request<Budget>('budget?account=' + encodeURIComponent(member))
+        .then((x) => {
+          if (active) show(x)
+        })
+        .catch((e) => say(message(e)))
+    return () => {
+      active = false
+    }
+  }, [member])
+  const roles = { reader: 'عادي', premium: 'مميز', admin: 'مسؤول' }
+  return (
+    <>
+      <section className="surface">
+        <h2>حصة الموظف</h2>
+        {employee && <button onClick={back}>العودة إلى المستخدمين</button>}
+        <label>
+          الموظف
+          <select
+            aria-label="صاحب الحصة"
+            value={member}
+            onChange={(e) => pick(e.target.value)}
+          >
+            <option value="">اختر موظفًا</option>
+            {list.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.label} · {x.employee}
+              </option>
+            ))}
+          </select>
+        </label>
+        {data && data.account === member && (
+          <form
+            key={member}
+            onSubmit={async (e) => {
+              e.preventDefault()
+              const v = new FormData(e.currentTarget).get('gb')
+              if (
+                !window.confirm('تأكيد تعديل الحصة لهذا الحساب دون حذف ملفاته؟')
+              )
+                return
+              wait(true)
+              try {
+                show(
+                  await request('budget', { account: member, gb: v || null }),
+                )
+                say('حُفظت حصة الموظف')
+              } catch (e) {
+                say(message(e))
+              } finally {
+                wait(false)
+              }
+            }}
+          >
+            <Usage data={data} />
+            <label>
+              حصة التخزين بالجيجابايت
+              <input
+                name="gb"
+                type="number"
+                min="0"
+                max="100000"
+                step="0.000000001"
+                placeholder="حصة الدور"
+                defaultValue={
+                  data.limit_bytes === null ? '' : data.limit_bytes / 1e9
+                }
+              />
+            </label>
+            <button disabled={busy}>حفظ حصة الموظف</button>
+          </form>
+        )}
+      </section>
+      <p role="status">{note}</p>
+      {policy && (
+        <form
+          className="surface"
+          onSubmit={async (e) => {
+            e.preventDefault()
+            if (!window.confirm('حفظ سياسة المختبر للجهة؟')) return
+            wait(true)
+            try {
+              edit(await request('policy', policy))
+              say('حُفظت الحصص والأولوية')
+              audit(await request('policy/history'))
+            } catch (e) {
+              say(message(e))
+            } finally {
+              wait(false)
+            }
+          }}
+        >
+          <h2>حدود الاستخدام لكل دور</h2>
+          <p>
+            قيم المختبر قابلة للتغيير. حصة الموظف المحددة تتقدم على قيمة الدور.
+          </p>
+          {(Object.keys(roles) as (keyof typeof roles)[]).map((k) => (
+            <div className="tools4" key={k}>
+              <b>{roles[k]}</b>
+              {(['gb', 'pages', 'parallel'] as const).map((field, i) => (
+                <label key={field}>
+                  {['جيجابايت', 'صفحات يومية', 'مهام متزامنة'][i]}
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    value={policy[k][field]}
+                    onChange={(e) =>
+                      edit({
+                        ...policy,
+                        [k]: { ...policy[k], [field]: Number(e.target.value) },
+                      })
+                    }
+                  />
+                </label>
+              ))}
+            </div>
+          ))}
+          <h2>خادم المعالجة</h2>
+          <div className="tools4">
+            <label>
+              ترتيب الأولوية
+              <select
+                value={policy.order}
+                onChange={(e) => edit({ ...policy, order: e.target.value })}
+              >
+                <option value="interactive">
+                  القراءة ثم التصدير ثم التدريب
+                </option>
+                <option value="fifo">حسب الوصول</option>
+              </select>
+            </label>
+            {(['start', 'end'] as const).map((k, i) => (
+              <label key={k}>
+                {i ? 'نهاية النافذة' : 'بداية نافذة التدريب'}
+                <input
+                  required
+                  type="time"
+                  value={policy[k]}
+                  onChange={(e) => edit({ ...policy, [k]: e.target.value })}
+                />
+              </label>
+            ))}
+            <label>
+              المنطقة الزمنية
+              <input
+                required
+                dir="ltr"
+                value={policy.zone}
+                onChange={(e) => edit({ ...policy, zone: e.target.value })}
+              />
+            </label>
+            <label>
+              عتبة الضغط بالمهام
+              <input
+                required
+                type="number"
+                min="1"
+                value={policy.threshold}
+                onChange={(e) =>
+                  edit({ ...policy, threshold: +e.target.value })
+                }
+              />
+            </label>
+          </div>
+          <small>
+            تساوي الوقتين يتيح التدريب طوال اليوم. يسري التعليق بين وحدتين مع
+            إبقاء آخر نقطة حفظ.
+          </small>
+          {(['rotate', 'alert', 'pause'] as const).map((k, i) => (
+            <label className="row4" key={k}>
+              <input
+                type="checkbox"
+                checked={policy[k]}
+                onChange={(e) => edit({ ...policy, [k]: e.target.checked })}
+              />
+              {
+                [
+                  'توزيع دوري بين المستخدمين',
+                  'إخطار صاحب الحساب عند بلوغ 80٪',
+                  'تعليق التدريب عند ازدياد الضغط',
+                ][i]
+              }
+            </label>
+          ))}
+          <div className="tools4">
+            <button disabled={busy} className="primary4">
+              <Save size={17} />
+              حفظ الحصص
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                request<typeof history>('policy/history')
+                  .then(audit)
+                  .catch((e) => say(message(e)))
+              }
+            >
+              سجل التغييرات
+            </button>
+          </div>
+          {history.map((x) => (
+            <details key={x.at}>
+              <summary>
+                {time(x.at)} · {list.find((v) => v.id === x.actor)?.label}
+              </summary>
+              <p dir="ltr">
+                {JSON.stringify(x.previous)} → {JSON.stringify(x.settings)}
+              </p>
+            </details>
+          ))}
+        </form>
+      )}
+    </>
+  )
+}
+type Health = {
+  cpu: number
+  free: number
+  application: string
+  database: string
+  workers: {
+    name: string
+    queues: string[]
+    seen: string
+    responding: boolean
+    busy: number
+  }[]
+}
+type Log = {
+  id: number
+  task: string
+  code: string
+  trace: string
+  journey: string
+  at: string
+  number: number
+  worker: string
+  attempt: number
+}
+export function Monitor({ logs }: { logs: boolean }) {
+  const [data, set] = useState<Health>()
+  const [rows, list] = useState<Log[]>([])
+  const [q, search] = useState('')
+  const [error, say] = useState('')
+  const [rev, refresh] = useState(0)
+  const [before, older] = useState(0)
+  const param = '?term=' + encodeURIComponent(q)
+  useEffect(() => {
+    let active = true
+    say('')
+    function fail(e: unknown) {
+      if (active) say(message(e))
+    }
+    const timer = setTimeout(() => {
+      if (!logs)
+        request<Health>('work/health')
+          .then((x) => {
+            if (active) set(x)
+          })
+          .catch(fail)
+      else
+        request<Log[]>(
+          'operations' + param + (before ? '&before=' + before : ''),
+        )
+          .then((x) => {
+            if (active) list(x)
+          })
+          .catch(fail)
+    }, 180)
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [rev, param, before, logs])
+  return (
+    <section className="surface">
+      <div className="tools4">
+        <h2>{logs ? 'سجل التشغيل' : 'الخوادم والموارد'}</h2>
+        <button
+          onClick={() => {
+            refresh(rev + 1)
+            older(0)
+          }}
+        >
+          <RefreshCw size={16} />
+          {logs ? 'تحديث' : 'فحص الموارد'}
+        </button>
+      </div>
+      {error && <p role="alert">{error}</p>}
+      {!logs && data && (
+        <>
+          <div className="counts5">
+            <div>
+              <b>خادم التطبيق والبيانات</b>
+              <p>
+                {data.application} · {data.database}
+              </p>
+            </div>
+            <div>
+              المعالجات المنطقية · {data.cpu}
+              <p>المتاح · {(data.free / 1e9).toFixed(2)} جيجابايت</p>
+            </div>
+          </div>
+          <h3>عمّال المعالجة</h3>
+          {!data.workers.length && <p>لم يتصل عامل بعد.</p>}
+          {data.workers.map((w) => (
+            <article key={w.name} className="person4">
+              <bdi>{w.name}</bdi>
+              <span>{w.queues.map((q) => kinds[q]).join(' · ')}</span>
+              <b className="tag5">
+                {!w.responding ? 'انقطع النبض' : w.busy ? 'يعالج' : 'متصل'}
+              </b>
+              <time>{time(w.seen)}</time>
+            </article>
+          ))}
+        </>
+      )}
+      {logs && (
+        <>
+          <div className="tools4">
+            <input
+              type="search"
+              placeholder="بحث في سجل التشغيل"
+              aria-label="بحث في سجل التشغيل"
+              value={q}
+              onChange={(e) => {
+                search(e.target.value)
+                older(0)
+              }}
+            />
+            <button
+              onClick={async () => {
+                try {
+                  const data = await request<Log[]>('operations/export' + param)
+                  csv('operations.csv', [
+                    [
+                      'الوقت',
+                      'الرحلة',
+                      'الطلب',
+                      'المحاولة',
+                      'العامل',
+                      'الحدث',
+                      'التتبع',
+                    ],
+                    ...data.map((r) => [
+                      r.at,
+                      r.journey,
+                      r.task,
+                      r.attempt,
+                      r.worker || '',
+                      r.code,
+                      r.trace,
+                    ]),
+                  ])
+                } catch (e) {
+                  say(message(e))
+                }
+              }}
+            >
+              <Download size={16} />
+              تصدير سجل التشغيل
+            </button>
+          </div>
+          <div className="scroll5" tabIndex={0}>
+            <table>
+              <thead>
+                <tr>
+                  {[
+                    'الوقت',
+                    'الحدث',
+                    'المهمة',
+                    'العامل',
+                    'المحاولة',
+                    'الوحدة',
+                    'التتبع',
+                  ].map((h) => (
+                    <th key={h}>{h}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr key={r.id}>
+                    <td>{time(r.at)}</td>
+                    <td>{states[r.code] || r.code}</td>
+                    <td>
+                      <bdi>{r.task}</bdi>
+                    </td>
+                    <td>{r.worker || '—'}</td>
+                    <td>{r.attempt}</td>
+                    <td>{r.number}</td>
+                    <td>{r.trace}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {rows.length === 200 && (
+            <button onClick={() => older(rows.at(-1)!.id)}>دفعة أقدم</button>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+const labels: Record<string, string> = {
+  complete: 'اكتمال المهمة',
+  failed: 'تعثر المهمة',
+  partial: 'نتيجة جزئية',
+  cancelled: 'إلغاء المهمة',
+  quota: 'بلوغ 80٪ من الحصة',
+  decisions: 'قرار مراجعة التصحيح',
+  statements: 'صدور كشف المستحقات',
+  assignments: 'إسناد مواد جديدة',
+}
+type Notice = {
+  id: number
+  task?: string
+  kind: string
+  attempt: number
+  at: string
+  seen: boolean
+}
+export function Notices({ open }: { open: (key: string) => void }) {
+  const [rows, set] = useState<Notice[]>([])
+  const [prefs, edit] = useState<Record<string, boolean>>({})
+  const [note, tell] = useState('')
+  const [budget, show] = useState<Budget>()
+  async function load() {
+    try {
+      const [n, c, b] = await Promise.all([
+        request<Notice[]>('notices'),
+        request<typeof prefs>('task-config'),
+        request<Budget>('budget'),
+      ])
+      set(n)
+      edit(c)
+      show(b)
+    } catch (e) {
+      tell(message(e))
+    }
+  }
+  useEffect(() => {
+    load()
+  }, [])
+  async function mark(items: Notice[], jump = false) {
+    try {
+      const ids = items.map((n) => n.id)
+      for (let i = 0; i < ids.length; i += 500)
+        await request('notices/read', { ids: ids.slice(i, i + 500) })
+      set(rows.map((n) => (ids.includes(n.id) ? { ...n, seen: true } : n)))
+      if (jump && items[0].task) open(items[0].task)
+      else if (jump) document.querySelector('#usage5')?.scrollIntoView()
+    } catch (e) {
+      tell(message(e))
+    }
+  }
+  return (
+    <>
+      <section className="surface">
+        <div className="tools4">
+          <h2>الإشعارات</h2>
+          <button onClick={() => mark(rows.filter((n) => !n.seen))}>
+            تحديد الكل كمقروء
+          </button>
+          <button onClick={load}>تحديث</button>
+        </div>
+        {!rows.length && <p>لا إشعارات حاليًا</p>}
+        {rows.map((n) => (
+          <div className="person4" key={n.id}>
+            <button onClick={() => mark([n], true)}>
+              <Bell size={16} />
+              {labels[n.kind]}
+              {n.task ? ' · ' + n.task.slice(0, 8) : ''}
+            </button>
+            <time>{time(n.at)}</time>
+            <span>{n.seen ? 'مقروء' : 'جديد'}</span>
+          </div>
+        ))}
+      </section>
+      {budget && (
+        <section className="surface" id="usage5">
+          <h2>استخدام التخزين</h2>
+          <Usage data={budget} />
+        </section>
+      )}
+      <section className="surface">
+        <h2>
+          <Activity size={18} /> تفضيلات الإشعارات
+        </h2>
+        <small>
+          يُحفظ تفضيل القرارات والكشوف والإسناد لحين اتصال تلك المسارات.
+        </small>
+        {Object.keys(labels).map((k) => (
+          <label className="row4" key={k}>
+            <input
+              type="checkbox"
+              checked={!!prefs[k]}
+              onChange={(e) => edit({ ...prefs, [k]: e.target.checked })}
+            />
+            {labels[k]}
+          </label>
+        ))}
+        <button
+          onClick={() =>
+            request('task-config', prefs)
+              .then(() => tell('حُفظت تفضيلات الإشعارات'))
+              .catch((e) => tell(message(e)))
+          }
+        >
+          حفظ التفضيلات
+        </button>
+        <p role="status">{note}</p>
+      </section>
+    </>
+  )
+}

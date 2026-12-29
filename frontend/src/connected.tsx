@@ -1,3 +1,4 @@
+import { Jobs, management, type Memory } from './Jobs5'
 import { Profile, defaults, useEdges, Display } from './Profile5'
 import { Audit } from './Audit4'
 import { Library, type Guard } from './Library4'
@@ -7,6 +8,9 @@ import { useState, useRef, useEffect } from 'react'
 import { createRoot } from 'react-dom/client'
 import {
   UsersRound,
+  ListChecks,
+  Bell,
+  Layers,
   Building2,
   LibraryBig,
   FileSearch,
@@ -306,6 +310,9 @@ const sections: [string, string, LucideIcon][] = [
 const menu: [string, string, LucideIcon][] = [
   ['account', 'الملف الشخصي', UserRound],
   ['books', 'مكتبتي', LibraryBig],
+  ['jobs', 'مهامي', ListChecks],
+  ['notices', 'الإشعارات', Bell],
+  ['center', 'مركز المهام', Layers],
   ['inspect', 'اطلاع الإدارة', FileSearch],
   ['users', 'المستخدمون والجهات', UsersRound],
   ['audit', 'التقارير والتدقيق', ChartNoAxesCombined],
@@ -337,10 +344,19 @@ function Workspace({
   const [employee, select] = useState('')
   const admin = user.role === 'admin'
   const inPeople = admin && sections.some(([k]) => k === page)
-  const group = inPeople ? 'users' : page
+  const memory: Memory = useRef({})
+  const [fromTask, returnTo] = useState(false)
+  const group = inPeople ? 'users' : management.includes(page) ? 'center' : page
   function change(key: string, member = '') {
     navigate(() => {
-      history.replaceState(null, '', '/')
+      history.replaceState(
+        null,
+        '',
+        key === 'books' && member
+          ? '/#book/' + encodeURIComponent(member)
+          : '/',
+      )
+      returnTo(page === 'jobs' && key === 'books' && !!member)
       select(member)
       go(key)
     })
@@ -367,7 +383,10 @@ function Workspace({
       <nav className="rail4" aria-label="أقسام وميض">
         <span className="brand">وميض</span>
         {menu
-          .filter(([key]) => admin || key === 'account' || key === 'books')
+          .filter(
+            ([key]) =>
+              admin || ['account', 'books', 'jobs', 'notices'].includes(key),
+          )
           .map(([k, n, Icon]) => (
             <button
               key={k}
@@ -439,6 +458,19 @@ function Workspace({
             filter={filter}
             change={change}
           />
+        )}
+        {(['notices', 'jobs'].includes(page) ||
+          (admin && management.includes(page))) && (
+          <Jobs
+            page={page}
+            user={user}
+            employee={employee}
+            change={change}
+            memory={memory}
+          />
+        )}
+        {page === 'books' && fromTask && (
+          <button onClick={() => change('jobs')}>العودة إلى مهامي</button>
         )}
         {page === 'books' && <Library guard={guard} user={user} />}
         {page === 'inspect' && <Library guard={guard} user={user} inspect />}
