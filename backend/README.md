@@ -14,3 +14,14 @@ bash lab.sh init
 Retain WAMITH_LAB to reopen the same sample. Run bash lab.sh stop and bash lab.sh start to pause and resume. Access is limited to the local Unix user through a private socket. No network listener. The database check validates the local cluster and current database before writes. Downgrade the library index with python -m wamith_data.database --down 001 and repeat the upgrade to restore it. The base downgrade refuses a populated organization. Take a pg_dump backup before changes.
 
 An organization owns administrative records. The account identifier, never an email or display name, owns documents. Directory subjects are unique within an issuer and organization. An administrator needs a logged reason to read another user's document and cannot edit it. Unknown owners stay out of personal listings. Trusted callers supply the actor and commit the audit transaction before releasing content. Authentication remains separate. Foreign keys restrict deletion. Documents use reversible trash. Preserve originals, readings, correction anchors and version history. No payments are generated.
+
+## Storage
+
+Choose an absent sibling of the cluster, on a private writable volume. Run the following once with the lab running.
+
+```sh
+export WAMITH_STORAGE="$(dirname "$WAMITH_LAB")/objects"
+.venv/bin/python -m wamith_data.storage
+```
+
+Move the entire directory including its hidden marker when relocating, with writers stopped. Update WAMITH_STORAGE. Originals, page images, thumbnails, results, revisions, exports, models, datasets, logs, backups and quarantine have separate buckets. Titles never determine paths. Identical uploads reuse only the same owner's original. Transactions serialize on a scoped digest and publish complete files before inserting references. A failed database commit may leave an unreferenced complete file that a retry can verify and reuse.
