@@ -53,7 +53,7 @@ def books(c, store, org, model):
 
     users = query(
         c,
-        "SELECT account,employee FROM membership WHERE org=:o ORDER BY employee",
+        "SELECT account,employee,enabled,active FROM membership WHERE org=:o ORDER BY employee",
         o=org,
     ).all()
     for index, u in enumerate([*users, None]):
@@ -133,6 +133,17 @@ def books(c, store, org, model):
         )
         if who:
             add(t.draft, author=who, page=p, body={"text": "مسودة " + code})
+            if not (u.enabled and u.active):
+                # A historical result is fixture data. Never resume work as an inactive principal.
+                job = add(t.job, model=model, token="job-" + code, state="complete")
+                add(
+                    t.unit,
+                    page=p,
+                    job=job,
+                    state="complete",
+                    result=save("results", ("نتيجة " + code).encode()),
+                )
+                continue
             job = add(t.job, model=model, token="job-" + code, state="pending")
             add(t.unit, page=p, job=job, state="pending")
             resume(c, store, who, job, lambda n, m: ("نتيجة " + code).encode())
