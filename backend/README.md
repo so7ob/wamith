@@ -40,3 +40,20 @@ Read-only discovery returns a plan fingerprint. Only after reviewing it, explici
 ## Model catalog
 
 Inventory an isolated copy before registration. The trusted administrative importer retains physical content by digest and keeps each source occurrence, logical version, format, resource, experiment, checkpoint and usage separately. Keep the path mapping private and supply its digest. Application jobs use an immutable model version ID. A default change does not rewrite previous jobs. Training and test bindings cannot serve as reader defaults. No registration publishes a model or runs training.
+
+## Try a local book
+
+Use a new empty lab with the schema and storage already initialized. Run these commands from backend with its virtual environment active. The sample callback produces synthetic text and does not start an OCR worker.
+
+```sh
+python -m wamith_data.demo init
+python -m wamith_data.demo list
+python -m wamith_data.demo list --actor demo-1
+python -m wamith_data.demo show
+python -m wamith_data.demo resume
+python -m wamith_data.demo resume
+python -m wamith_data.demo show
+python -m wamith_data.reconcile
+```
+
+The first resume processes pages 2 and 3. The second has no work. The manual correction is independent of the processing result. Reconcile verifies references and stored hashes and prints a digest per table. Keep the output private. For recovery, stop writers, save a matching database dump, storage tree and private lab identity, then verify them on a separate local cluster before resuming.
