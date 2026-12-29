@@ -14,7 +14,25 @@ def snapshot(c, store):
     tables = {}
     allowed = set(t.metadata.tables) | {"weight_binding", "model_default"}
     found = set(inspect(c).get_table_names(schema="public")) - {"alembic_version"}
-    if found != allowed:
+    # Preserve R03 snapshot semantics when validating a populated upgrade.
+    revision = c.scalar(text("SELECT version_num FROM alembic_version"))
+    extensions = {
+        "005": {
+            "installation",
+            "membership",
+            "access_event",
+            "web_session",
+            "oidc_flow",
+            "connector_preview",
+        },
+        "006": {"identity_review", "org_branch"},
+        "007": {"model_grant", "local_delegation"},
+    }
+    expected = allowed.copy()
+    for version, names in extensions.items():
+        if revision >= version:
+            expected.update(names)
+    if found != expected:
         raise ValueError("unexpected tables")
     for name in sorted(allowed):
         h = sha256()

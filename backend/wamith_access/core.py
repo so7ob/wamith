@@ -25,14 +25,14 @@ def event(c, actor, action, reference, trace, result="ok", reason=""):
     query(
         c,
         """INSERT INTO access_event(org,actor,action,reference,result,reason,trace)
-    SELECT org,:actor,:action,:ref,:result,:reason,:trace FROM installation""",
+    SELECT org,:actor,:action,:ref,:result,:reason,:trace FROM installation RETURNING id""",
         actor=actor,
         action=action,
         ref=reference,
         result=result,
         reason=reason,
         trace=trace,
-    )
+    ).one()
 
 
 def enroll(c, org, person, ldap, kc, role="reader"):

@@ -105,3 +105,30 @@ Local delegations enable only the corresponding scope check. Future approval,
 finance and technical operations require their own checks. A model grant takes
 effect for a premium user. Reader access stays limited to the default model.
 Every policy change invalidates existing sessions of the affected account.
+
+### Library, isolation and events
+
+On a newly initialized synthetic installation run
+`python -m wamith_access.samples` once to create example books, page results
+and model descriptors. No model file is needed to browse these stored results.
+Use the versioned contract at /openapi.json. The personal library is always
+owner-scoped. An administrator uses a separate inspection view and a purpose
+code to read organization materials. Inspection never grants edit, trash,
+restore or ownership assignment. Direct links use /#book/ followed by the
+document ID. The service checks every document and nested object again.
+Local logout clears the application cookie and revokes its server row. Use
+the provider's switch-account control if a previous identity is suggested.
+
+Review events record the actor, organization, purpose, target, outcome, time
+and request trace. Rejections use opaque references. The response boundary
+commits the audit transaction before delivering content. PostgreSQL triggers
+protect against ordinary changes and deletes. Host and database administrator
+trust remain deployment concerns. Approval and publication events for future
+workflows must be emitted by their respective services. No synthetic approval
+or publication of a document occurs in the connected application.
+
+The R03 reconciliation command checks the exact table set for the installed
+migration and compares R03 business rows and object references. Audit,
+directory and session tables need separate evaluation. Snapshot restoration
+must use the matching database and storage identity. Rehearse rollback on a
+copy of R03 before enrollment. Do not drop populated identity or audit tables.

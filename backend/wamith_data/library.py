@@ -1,6 +1,6 @@
 """All library entrypoints take an internal account ID from the trusted caller."""
 
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from . import schema as t
 
@@ -10,6 +10,13 @@ def put(c, table, **values):
 
 
 def principal(c, actor):
+    if c.scalar(text("SELECT to_regclass('membership') IS NOT NULL")):
+        if c.scalar(
+            text(
+                "SELECT NOT (enabled AND active) FROM membership WHERE account=:a"
+            ).bindparams(a=actor)
+        ):
+            raise PermissionError()
     return c.execute(select(t.account).where(t.account.c.id == actor)).mappings().one()
 
 

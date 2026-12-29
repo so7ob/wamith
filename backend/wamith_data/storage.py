@@ -136,9 +136,12 @@ class Store:
 
     def open_original(self, c, actor, doc, reason=""):
         row = access(c, actor, doc, reason=reason)
-        return self.read(
-            c.execute(select(t.artifact).where(t.artifact.c.id == row.original)).one()
-        )
+        item = c.execute(
+            select(t.artifact).where(t.artifact.c.id == row.original)
+        ).one()
+        if item.org != row.org or item.owner != row.owner or item.bucket != "originals":
+            raise PermissionError()
+        return self.read(item)
 
 
 if __name__ == "__main__":
