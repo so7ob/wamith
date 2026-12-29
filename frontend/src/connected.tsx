@@ -18,7 +18,30 @@ import './style.css'
 import './connected.css'
 
 function Provider({ user }: { user: User }) {
-  const [target, set] = useState('LDAP')
+  const [target, set] = useState(user.provider)
+  const dialog = useRef<HTMLDialogElement>(null)
+  type Settings = {
+    LDAP: {
+      address: string
+      configured: boolean
+      base?: string
+      identifier: string
+      verify: boolean
+    }
+    Keycloak: {
+      issuer: string
+      configured: boolean
+      client: string
+      pkce: string
+    }
+  }
+  const [settings, configure] = useState<Settings>()
+  const mode = target.split('-')[0] === 'LDAP' ? 'LDAP' : 'Keycloak'
+  useEffect(() => {
+    request<Settings>('provider/settings')
+      .then(configure)
+      .catch((e) => report(message(e)))
+  }, [])
   const [status, report] = useState('')
   const [preview, show] = useState<{
     ticket: string
@@ -82,6 +105,51 @@ function Provider({ user }: { user: User }) {
           ])}
         </select>
       </label>
+      {settings && (
+        <section>
+          <h3>
+            إعدادات الاتصال · {settings[mode].configured ? 'مهيأ' : 'غير مهيأ'}
+          </h3>
+          <dl className="settings4">
+            {(mode === 'LDAP'
+              ? [
+                  ['عنوان الدليل', settings.LDAP.address],
+                  ['نطاق البحث', settings.LDAP.base ?? 'غير متاح'],
+                  ['سمة المعرّف الثابت', settings.LDAP.identifier],
+                  [
+                    'التحقق من الشهادة',
+                    settings.LDAP.verify ? 'إلزامي' : 'خطأ',
+                  ],
+                ]
+              : [
+                  ['المُصدر', settings.Keycloak.issuer],
+                  ['معرّف التطبيق', settings.Keycloak.client],
+                  ['التحقق باستخدام PKCE', settings.Keycloak.pkce],
+                ]
+            ).map(([label, value]) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>
+                  <bdi>{value}</bdi>
+                </dd>
+              </div>
+            ))}
+          </dl>
+          <button type="button" onClick={() => dialog.current?.showModal()}>
+            معاينة صفحة الدخول
+          </button>
+          <dialog
+            ref={dialog}
+            className="surface preview4"
+            aria-label="معاينة صفحة الدخول"
+          >
+            <button onClick={() => dialog.current?.close()}>
+              إغلاق المعاينة
+            </button>
+            <Signin mode={mode} preview />
+          </dialog>
+        </section>
+      )}
       <div className="tools4">
         <button disabled={busy} onClick={() => run('check')}>
           فحص الاتصال والمعاينة
@@ -111,7 +179,13 @@ function Provider({ user }: { user: User }) {
   )
 }
 
-function Signin({ mode }: { mode: string }) {
+function Signin({
+  mode,
+  preview = false,
+}: {
+  mode: string
+  preview?: boolean
+}) {
   const [error, set] = useState(
     location.hash.startsWith('#denied/')
       ? 'تعذّر الوصول · رقم التتبع ' + location.hash.slice(8)
@@ -124,7 +198,7 @@ function Signin({ mode }: { mode: string }) {
         className="surface"
         onSubmit={async (e) => {
           e.preventDefault()
-          if (busy) return
+          if (busy || preview) return
           wait(true)
           set('')
           const f = e.currentTarget
@@ -152,20 +226,27 @@ function Signin({ mode }: { mode: string }) {
           <>
             <label>
               اسم الدخول
-              <input name="login" autoComplete="username" dir="ltr" required />
+              <input
+                disabled={preview}
+                name="login"
+                autoComplete="username"
+                dir="ltr"
+                required
+              />
             </label>
             <label>
               كلمة المرور
               <input
+                disabled={preview}
                 name="password"
                 type="password"
-                autoComplete="current-password"
+                autoComplete={preview ? 'off' : 'current-password'}
                 required
               />
             </label>
           </>
         )}
-        <button className="primary4" disabled={busy}>
+        <button className="primary4" disabled={busy || preview}>
           <KeyRound size={18} />
           {busy
             ? 'جارٍ التحقق…'

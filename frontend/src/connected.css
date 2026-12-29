@@ -244,3 +244,28 @@
 .connected dialog::backdrop {
   background: rgb(0 22 44 / 45%);
 }
+.settings4 {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
+  gap: 12px;
+}
+.settings4 div {
+  border-radius: 12px;
+  background: var(--sub);
+  padding: 10px 16px;
+}
+.settings4 dt {
+  font-weight: 700;
+}
+.settings4 dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.connected dialog.preview4 {
+  max-width: min(96vw, 1040px);
+  width: 100%;
+}
+.preview4 .entry4 {
+  min-height: 0;
+  padding: 1rem 0;
+}
