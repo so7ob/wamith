@@ -370,7 +370,13 @@ def list_tasks(c, u, reason, term, kind, state, sort, desc, offset, limit):
         visible.append(brief(c, row))
     counts = {s: sum(x["state"] == s for x in visible) for s in State.__args__}
     filtered = [x for x in visible if not state or x["state"] == state]
-    filtered.sort(key=lambda x: (x[sort], x["id"]), reverse=desc)
+    filtered.sort(
+        key=lambda x: (
+            x["done"] / x["total"] if sort == "progress" else x[sort],
+            x["id"],
+        ),
+        reverse=desc,
+    )
     return dict(
         counts=counts, total=len(filtered), items=filtered[offset : offset + limit]
     )
@@ -398,7 +404,9 @@ def register(api, actor):
         q: str = Query("", max_length=160),
         kind: Kind | None = None,
         state: State | None = None,
-        sort: Literal["created", "title", "state", "total", "priority"] = "created",
+        sort: Literal[
+            "created", "title", "state", "total", "priority", "progress", "updated"
+        ] = "created",
         desc: bool = True,
         offset: int = Query(0, ge=0),
         limit: int = Query(20, ge=1, le=100),
