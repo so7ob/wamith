@@ -101,12 +101,32 @@
   border: 0;
   flex-shrink: 0;
 }
+.connected .rail4,
+.connected .content4,
+.connected .sub4 {
+  scrollbar-width: none;
+}
+.connected .rail4::-webkit-scrollbar,
+.connected .content4::-webkit-scrollbar,
+.connected .sub4::-webkit-scrollbar {
+  display: none;
+}
 .bar4 {
+  min-width: 0;
   grid-area: bar;
   padding: 0 78px 0 78px;
   justify-content: space-between;
 }
+.connected .bar4 button {
+  flex: none;
+  min-width: max-content;
+  white-space: nowrap;
+  overflow-wrap: normal;
+  word-break: normal;
+}
 .bar4 b {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -237,7 +257,7 @@
   background: var(--soft);
 }
 .connected dialog.surface {
-  color: var(--text);
+  color: var(--ink);
   margin: auto;
   max-width: min(94vw, 36rem);
 }
@@ -277,7 +297,6 @@
   display: flex;
   gap: 6px;
   overflow: auto;
-  scrollbar-width: none;
   border-bottom: 1px solid var(--border);
   margin: 0 0 12px;
   padding: 0 0 5px;
