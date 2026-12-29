@@ -1,8 +1,13 @@
 import { useEffect, useState } from 'react'
 import { User, request, message } from './gateway'
-type Branch = { id: string; name: string; code: string }
+type Branch = { id: string; name: string; code: string; active: boolean }
 export type Member = User & { enabled: boolean; active: boolean }
-type Info = { name: string; members: Member[]; branches: Branch[] }
+type Info = {
+  active: boolean
+  name: string
+  members: Member[]
+  branches: Branch[]
+}
 type Candidate = {
   old: string
   new: string
@@ -13,11 +18,19 @@ export function Directory({ page, user }: { page: string; user: User }) {
   const [data, set] = useState<Info>()
   const [status, report] = useState('')
   const [busy, wait] = useState(false)
+  const [reset, clear] = useState(0)
   const [edit, select] = useState<Branch>()
   const [person, choose] = useState('')
   const [provider, source] = useState('LDAP')
   const [match, show] = useState<Candidate>()
   const [term, filter] = useState('')
+  function resetForm() {
+    select(undefined)
+    clear((v) => v + 1)
+    document
+      .querySelector<HTMLInputElement>('.branch4 input[name=name]')
+      ?.focus()
+  }
   const member = data?.members.find((m) => m.id === person)
   async function run(path = '', values?: object) {
     wait(true)
@@ -68,10 +81,30 @@ export function Directory({ page, user }: { page: string; user: User }) {
             </label>
             <button disabled={busy}>تعديل الجهة</button>
           </form>
+          <p>حالة الجهة في الدليل · {data.active ? 'نشطة' : 'موقوفة'}</p>
+          <button
+            disabled={
+              busy || (data.active && data.branches.some((x) => x.active))
+            }
+            onClick={() =>
+              run('directory/state', { branch: null, active: !data.active })
+            }
+          >
+            {data.active ? 'إيقاف الجهة' : 'تفعيل الجهة'}
+          </button>
+          <p>
+            أوقف الفروع النشطة قبل إيقاف الجهة. تغيير حالة الدليل لا يغيّر دخول
+            الموظفين أو ملكية الملفات.
+          </p>
+          <div className="tools4">
+            <button disabled={!data.active || busy} onClick={resetForm}>
+              تسجيل فرع
+            </button>
+          </div>
           <h2>{edit ? 'تعديل الفرع' : 'تسجيل فرع'}</h2>
           <form
-            className="tools4"
-            key={edit?.id || data.branches.length}
+            className="tools4 branch4"
+            key={edit?.id || data.branches.length + '-' + reset}
             onSubmit={(e) => {
               e.preventDefault()
               run('branches', {
@@ -80,6 +113,11 @@ export function Directory({ page, user }: { page: string; user: User }) {
               })
             }}
           >
+            <p>
+              نوع السجل · فرع
+              <br />
+              الشركة الأم · {data.name}
+            </p>
             <label>
               اسم الفرع
               <input name="name" required defaultValue={edit?.name} />
@@ -94,17 +132,25 @@ export function Directory({ page, user }: { page: string; user: User }) {
                 defaultValue={edit?.code}
               />
             </label>
-            <button disabled={busy}>حفظ الفرع</button>
-            {edit && (
-              <button type="button" onClick={() => select(undefined)}>
-                إلغاء
-              </button>
-            )}
+            <button disabled={busy || (!edit && !data.active)}>
+              حفظ الفرع
+            </button>
+            <button type="button" disabled={busy} onClick={resetForm}>
+              إلغاء
+            </button>
           </form>
           {data.branches.map((b) => (
             <p key={b.id}>
               <button onClick={() => select(b)}>تعديل {b.name}</button> ·{' '}
-              {b.code}
+              {b.code} · حالة الفرع · {b.active ? 'نشط' : 'موقوف'}{' '}
+              <button
+                disabled={busy || (!b.active && !data.active)}
+                onClick={() =>
+                  run('directory/state', { branch: b.id, active: !b.active })
+                }
+              >
+                {(b.active ? 'إيقاف ' : 'تفعيل ') + b.name}
+              </button>
             </p>
           ))}
         </>
