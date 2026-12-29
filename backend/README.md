@@ -36,3 +36,7 @@ python -m wamith_data.legacy "$COPY" --json
 ```
 
 Read-only discovery returns a plan fingerprint. Only after reviewing it, explicitly run python -m wamith_data.transfer "$COPY" --apply "$PLAN_SHA" --organization "$LAB_ORG" against the provisioned lab. Repeating that command resumes committed items. Source changes require review. Untrusted records, including tests, are preserved only in private quarantine. Books without verified identities are administrative records. Missing originals remain exceptions. An unmeasured confidence is null. Selected revisions stay separate from the immutable first reading. No identity, score or payment is inferred.
+
+## Model catalog
+
+Inventory an isolated copy before registration. The trusted administrative importer retains physical content by digest and keeps each source occurrence, logical version, format, resource, experiment, checkpoint and usage separately. Keep the path mapping private and supply its digest. Application jobs use an immutable model version ID. A default change does not rewrite previous jobs. Training and test bindings cannot serve as reader defaults. No registration publishes a model or runs training.
