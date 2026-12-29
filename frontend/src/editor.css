@@ -303,7 +303,7 @@
 }
 @media (max-height: 600px) and (max-width: 700px) {
   .desk:has(.editor) > .top,
-  .editor .head,
+  .editor .head .tabs,
   .editor footer,
   .editor .bar {
     display: none;

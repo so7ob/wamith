@@ -15,7 +15,7 @@ export const examples: Record<string, [string, string]> = {
     'حسابي>profile|الرئيسية>home|تحويل جديد>upload|التفضيلات>preferences|تبديل المظهر',
   ],
   help: [
-    'البحث عن مشكلة',
+    '',
     'طريقة المراجعة>editor|مهامي>jobs|رفع ملف>upload|ترتيب الأعمدة أو الحواشي>order|استعادة المسودة>recovery|تصحيحاتي>mine|المستحقات>payslip|فتح المهمة>task|الإبلاغ عن المشكلة>newTicket|هوية المنصة|تراخيص المكوّنات',
   ],
   upload: [
@@ -71,9 +71,9 @@ export const examples: Record<string, [string, string]> = {
     'الأعمدة|ترتيب بالاسم|ترتيب بالحالة|ترتيب بعدد الصفحات|ترتيب بالتاريخ|تصدير المحدد CSV',
   ],
   task: ['', 'إنهاء المهمة|إلغاء المهمة|محاكاة الانقطاع'],
-  pages: ['#الصفحة', 'تفاصيل الصفحة|إعادة محاولة الصفحة|استئناف المتبقي'],
-  failDetail: ['', 'إعادة المحاولة|تحويل جديد>upload'],
-  partDetail: ['', 'استئناف المتبقي'],
+
+  failDetail: ['', 'تحويل جديد>upload'],
+
   contrib: ['', 'تصحيحاتي>mine|حجز الصفحات>reserve'],
   assigned: ['', 'تصحيحاتي>mine|اختيار صفحات>reserve'],
   mine: [

@@ -77,6 +77,7 @@ const empty = {
   digits: 'حسب الأصل',
   footnote: '',
   link: false,
+  bodyLine: 0,
   body: '',
 }
 const defaults = {
@@ -86,7 +87,7 @@ const defaults = {
   breaks: true,
   images: true,
   format: 'TXT',
-  version: 'آخر نسخة محفوظة',
+  version: 'المسودة الحالية',
   scope: 'الصفحة الحالية',
   range: '1-2',
 }
@@ -336,6 +337,21 @@ function Zones({ close }: { close: () => void }) {
           </Field>
         ))}
         <div className="row wrap">
+          {[-1, 1].map((n) => (
+            <button
+              key={n}
+              disabled={!regions[index + n]}
+              onClick={() => {
+                const next = regions.slice()
+                next[index] = regions[index + n]
+                next[index + n] = active
+                set(next)
+                select(index + n)
+              }}
+            >
+              {n < 0 ? 'تقديم المنطقة' : 'تأخير المنطقة'}
+            </button>
+          ))}
           <button
             onClick={() => {
               set([...regions, zone()])
@@ -452,17 +468,98 @@ export function pageRange(raw: string, count: number) {
   }
   return [...pages]
 }
-function renderText(text: string, sheet: typeof empty) {
-  let value = sheet.body || text
-  if (sheet.marks === 'إخفاء في المعاينة')
+function renderText(text: string, sheet: typeof empty, preview: boolean) {
+  let value = text
+  if (preview && sheet.marks === 'إخفاء في المعاينة')
     value = value.replace(/[\u064b-\u065f\u0670]/g, '')
   if (sheet.digits === '١٢٣')
     value = value.replace(/\d/g, (d) => '٠١٢٣٤٥٦٧٨٩'[+d])
   if (sheet.digits === '123')
     value = value.replace(/[٠-٩]/g, (d) => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)))
+  return value
+}
+type Book = import('./data').Account['book']
+const versions = [
+  'المسودة الحالية',
+  'آخر نسخة محفوظة',
+  'النسخة الأولى',
+  'الصفحات المعتمدة',
+]
+const scopes = ['الصفحة الحالية', 'الكتاب كاملًا', 'تحديد نطاق']
+export function publication(
+  b: Book,
+  total: number,
+  original = false,
+  preview = false,
+  onlyPage = false,
+) {
+  const o = b.workbook?.options ?? defaults
+  const pages = Array.from({ length: total }, (_, i) => i + 1)
+  const range = original
+    ? pages
+    : onlyPage
+      ? [b.page]
+      : o.scope === scopes[2]
+        ? pageRange(o.range, total)
+        : o.scope === scopes[1]
+          ? pages
+          : [b.page]
+  const first = original || o.version === versions[2]
+  const approved = !original && o.version === versions[3]
+  const selected = range.filter(
+    (p) => p > 0 && p <= total && (!approved || b.done.includes(p)),
+  )
+  const chunks = selected.map((page) => {
+    const rows = lines(page)
+    const sheet = first ? empty : (b.workbook?.pages[page] ?? empty)
+    const edits = first
+      ? {}
+      : approved
+        ? (b.approved?.[page] ?? b.edits)
+        : o.version === versions[1]
+          ? (b.versions.at(-1) ?? b.edits)
+          : b.edits
+    const indices = sheet.order.length ? sheet.order : rows.map((_, i) => i)
+    const values = indices.map((i) => edits[rows[i].id] ?? rows[i].read)
+    if (sheet.body) {
+      const target = sheet.bodyLine ?? 0
+      values[indices.indexOf(target)] = sheet.body
+    }
+    if (sheet.footnote) values.push((sheet.link ? '[1] ' : '') + sheet.footnote)
+    return values.map((text, line) => ({
+      page,
+      line: line + 1,
+      text: renderText(text, sheet, preview),
+    }))
+  })
+  const text = chunks
+    .map((chunk) => chunk.map((r) => r.text).join('\n'))
+    .join(original || o.breaks ? '\n\f\n' : '\n')
+  return { selected, rows: chunks.flat(), text }
+}
+function SourceOptions() {
+  const { options: o, configure } = useWorkbook()
   return (
-    value +
-    (sheet.footnote ? '\n' + (sheet.link ? '[1] ' : '') + sheet.footnote : '')
+    <>
+      <Choice
+        label="نسخة النص"
+        items={versions}
+        value={o.version}
+        select={(version) => configure({ version })}
+      />
+      <Choice
+        label="نطاق الصفحات"
+        items={scopes}
+        value={o.scope}
+        select={(scope) => configure({ scope })}
+      />
+      <Field label="النطاق المخصص">
+        <input
+          value={o.range}
+          onChange={(e) => configure({ range: e.target.value })}
+        />
+      </Field>
+    </>
   )
 }
 export function BookView({
@@ -479,11 +576,9 @@ export function BookView({
       go,
     } = useApp(),
     { sheet, options: o, configure, update } = useWorkbook()
-  const rows = lines(b.page)
-  const value = (sheet.order.length ? sheet.order : rows.map((_, i) => i))
-    .map((i) => b.edits[rows[i].id] ?? rows[i].read)
-    .join('\n')
-  const preview = renderText(value, sheet)
+  const active = lines(b.page)[b.index]
+  const value = b.edits[active.id] ?? active.read
+  const preview = publication(b, total, false, true).text
   const pages = (
     <div className="between">
       <button disabled={b.page === 1} onClick={() => change(b.page - 1)}>
@@ -517,7 +612,7 @@ export function BookView({
       <small>
         {sheet.paragraph} · {b.page}
       </small>
-      <p>{preview}</p>
+      <p>{preview || 'راجع النطاق أو حالة الاعتماد'}</p>
       {o.images && <small>◈ شكل توضيحي</small>}
     </article>
   )
@@ -554,7 +649,9 @@ export function BookView({
           <textarea
             rows={4}
             value={sheet.body || value}
-            onChange={(e) => update({ body: e.target.value })}
+            onChange={(e) =>
+              update({ body: e.target.value, bodyLine: b.index })
+            }
           />
         </Field>
         <Field label="نص الحاشية">
@@ -582,6 +679,9 @@ export function BookView({
     return (
       <>
         {pages}
+        <div className="cards">
+          <SourceOptions />
+        </div>
         <Choice
           label="الخط"
           items={['نسخ', 'كوفي', 'واجهة وميض']}
@@ -615,6 +715,9 @@ export function BookView({
   return (
     <>
       {pages}
+      <div className="cards">
+        <SourceOptions />
+      </div>
       <div className="row wrap">
         <button onClick={() => go('typography')}>تحرير البنية العربية</button>
         <button
@@ -675,28 +778,8 @@ export function ExportOptions({
       go,
     } = useApp(),
     { options: o, configure } = useWorkbook()
-  const pages = Array.from({ length: total }, (_, i) => i + 1)
-  const range = original
-    ? pages
-    : o.scope === 'تحديد نطاق'
-      ? pageRange(o.range, total)
-      : o.scope === 'الكتاب كاملًا'
-        ? pages
-        : [b.page]
-  const selected =
-    original || o.version !== 'الصفحات المعتمدة'
-      ? range
-      : range.filter((p) => b.done.includes(p))
-  const first = original || o.version === 'النسخة الأولى'
-  const values = (page: number) =>
-    lines(page).map((x) => (first ? x.read : (b.edits[x.id] ?? x.read)))
+  const { selected, rows, text } = publication(b, total, original)
   const save = (format: string) => {
-    const rows = selected.flatMap((page) =>
-      values(page).map((text, i) => ({ page, line: i + 1, text })),
-    )
-    const text = selected
-      .map((page) => values(page).join('\n'))
-      .join(o.breaks ? '\n\f\n' : '\n')
     const file: Record<string, string> = {
       TXT: text,
       MD: text,
@@ -724,7 +807,9 @@ export function ExportOptions({
     <>
       <small>
         عينة نصية محلية. صيغ PDF وDOCX وEPUB وALTO وhOCR تنزّل وصف المعاينة بصيغة
-        JSON. تظهر الأشكال في المعاينة فقط.
+        JSON. الخط والهوامش والأشكال وإخفاء التشكيل للعرض فقط. ينتقل ترتيب
+        الأسطر والأرقام والحواشي إلى النص، والفواصل إلى TXT وMD وHTML. تحفظ صيغ
+        السجلات رقم الصفحة والسطر.
       </small>
       {original ? (
         <div className="row wrap">
@@ -738,7 +823,15 @@ export function ExportOptions({
         <>
           <div className="row wrap">
             <button
-              onClick={() => download('page.txt', values(b.page).join('\n'))}
+              disabled={
+                !publication(b, total, false, false, true).selected.length
+              }
+              onClick={() =>
+                download(
+                  'page.txt',
+                  publication(b, total, false, false, true).text,
+                )
+              }
             >
               نص الصفحة
             </button>
@@ -768,29 +861,12 @@ export function ExportOptions({
               value={o.format}
               select={(format) => configure({ format })}
             />
-            <Choice
-              label="نسخة النص"
-              items={['آخر نسخة محفوظة', 'النسخة الأولى', 'الصفحات المعتمدة']}
-              value={o.version}
-              select={(version) => configure({ version })}
-            />
-            <Choice
-              label="نطاق الصفحات"
-              items={['الصفحة الحالية', 'الكتاب كاملًا', 'تحديد نطاق']}
-              value={o.scope}
-              select={(scope) => configure({ scope })}
-            />
-            <Field label="النطاق المخصص">
-              <input
-                value={o.range}
-                onChange={(e) => configure({ range: e.target.value })}
-              />
-            </Field>
+            <SourceOptions />
           </div>
           <Toggles />
           <details>
             <summary>معاينة نص الصفحة</summary>
-            <p className="samplePage">{values(b.page).join('\n')}</p>
+            <p className="samplePage">{text}</p>
           </details>
           <p role="status">
             {selected.length

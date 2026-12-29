@@ -38,7 +38,8 @@ const featured = [
   'pricing',
   'rateHistory',
   'pay',
-  'partDetail',
+  'sheet',
+  'prepare',
 ]
 export function Scenarios() {
   const { r, a, go, set, pref } = useApp()
@@ -73,7 +74,14 @@ export function Scenarios() {
         name,
         choices,
         kind: key[0],
-        value: inputs[name] ?? initial[name] ?? choices?.[0] ?? '',
+        value:
+          inputs[name] ??
+          (name === 'قيمة النقطة بالريال اليمني'
+            ? String(a.rate ?? 2)
+            : undefined) ??
+          initial[name] ??
+          choices?.[0] ??
+          '',
       }
     })
   const values = Object.fromEntries(controls.map((x) => [x.name, x.value]))
@@ -141,6 +149,7 @@ export function Scenarios() {
       const price = Number(values['قيمة النقطة بالريال اليمني'])
       if (!(price > 0 && values['تاريخ السريان']))
         return show('أدخل سعرًا موجبًا وتاريخ السريان')
+      set({ rate: price })
       return show(
         'معاينة 40 نقطة · ' +
           40 * price +
@@ -150,6 +159,18 @@ export function Scenarios() {
           values['دورية إعداد الكشوف'],
       )
     }
+    if (name === 'تثبيت السعر وإعداد الكشف') {
+      const statement = {
+        title: values['عنوان الكشف'],
+        from: values['من تاريخ'],
+        to: values['إلى تاريخ'],
+        rate: a.rate ?? 2,
+      }
+      set({ statement })
+      return show('ثُبّت سعر العينة · ' + statement.rate + ' · بانتظار المراجعة')
+    }
+    if (r.key === 'sheet' && name === 'اعتماد الكشف')
+      return show('قرار 086 معلّق · لا اعتماد فعلي')
     if (name === 'تسجيل المرجع') {
       if (
         !values['رقم مرجع الصرف'].trim() ||
@@ -158,6 +179,13 @@ export function Scenarios() {
         values['تم التنفيذ في النظام المالي الخارجي'] !== '1'
       )
         return show('أكمل المرجع والتاريخ والمبلغ والتأكيد التمثيلي')
+      set({
+        payment: {
+          reference: values['رقم مرجع الصرف'],
+          date: values['تاريخ الصرف'],
+          amount: Number(values['المبلغ المصروف']),
+        },
+      })
       return show(
         'معاينة المرجع · ' +
           values['رقم مرجع الصرف'] +
@@ -168,8 +196,7 @@ export function Scenarios() {
           ' · لا صرف فعلي',
       )
     }
-    if (name === 'استئناف المتبقي')
-      return show('معاينة استئناف الصفحات 19–24 من أصل 24')
+
     if (name.endsWith('CSV'))
       download(
         'list.csv',
@@ -291,6 +318,18 @@ export function Scenarios() {
             )
           })}
         </div>
+        {r.key === 'sheet' && a.statement && (
+          <p>
+            {a.statement.title} · سعر الإعداد {a.statement.rate} · 40 نقطة ·{' '}
+            {a.statement.rate * 40} ريالًا · قرار معلّق
+          </p>
+        )}
+        {r.key === 'pay' && a.payment && (
+          <p>
+            {a.payment.reference} · {a.payment.date} · {a.payment.amount} ·
+            محاكاة
+          </p>
+        )}
         {message && <output role="status">{message}</output>}
       </div>
     </details>

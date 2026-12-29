@@ -425,7 +425,7 @@ function App() {
   )
   const [hash, change] = useState(location.hash),
     [message, notify] = useState('')
-  const r = resolve(hash.slice(1), a.role, REVIEW)
+  const r = resolve(hash.slice(1).split('?')[0], a.role, REVIEW)
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = a.prefs.dark ? 'dark' : 'light'
     document.title = r.title + ' · وميض'
@@ -452,6 +452,15 @@ function App() {
     r,
     notify,
     go,
+    persist: (d) => {
+      const next = { ...a, ...d }
+      if (!write(keyFor(a.role, REVIEW), next)) {
+        notify('تعذر الحفظ المحلي. بقيت المسودة دون استبدال.')
+        return false
+      }
+      update(next)
+      return true
+    },
     set: (d) => update((old) => ({ ...old, ...d })),
     pref: (d) => update((old) => ({ ...old, prefs: { ...old.prefs, ...d } })),
     reset: () => {
