@@ -377,35 +377,73 @@ def details(c, row, after=0):
 def list_tasks(c, u, reason, term, kind, state, sort, desc, offset, limit):
     if reason and u.role != "admin":
         raise PermissionError()
-    rows = q(
+    # The sort expression is selected from constants. Filtering, group totals
+    # and the page share a single PostgreSQL statement and visibility snapshot.
+    order = {
+        k: k for k in ("created", "title", "state", "total", "priority", "updated")
+    }
+    order["progress"] = "done::numeric/nullif(total,0)"
+    direction = "DESC" if desc else "ASC"
+    records = q(
         c,
-        """SELECT t.* FROM task t JOIN account a ON t.owner=a.id LEFT JOIN document d ON t.document=d.id
- WHERE t.org=:o AND (:all OR t.owner=:u) AND (:kind='' OR t.kind=:kind)
- AND strpos(lower(concat_ws(' ',t.id,t.journey,d.title,a.label,t.kind,t.state)),lower(:term))>0""",
+        f"""
+    WITH visible AS MATERIALIZED (
+      SELECT t.id,t.state,d.title,a.label
+      FROM task t
+      JOIN account a ON a.org=t.org AND a.id=t.owner
+      JOIN membership m ON m.org=a.org AND m.account=a.id AND m.enabled AND m.active
+      LEFT JOIN document d ON d.org=t.org AND d.id=t.document AND d.owner=t.owner
+      WHERE t.org=:o AND (:all OR t.owner=:u) AND (:kind='' OR t.kind=:kind)
+        AND (t.kind<>'training' OR a.role='admin')
+        AND (t.document IS NULL OR (NOT d.deleted AND NOT EXISTS(
+          SELECT FROM reconciliation r WHERE r.source=d.source AND jsonb_exists(r.evidence,'page_hold'))))
+        AND (t.model IS NULL OR t.settings->>'selection'='default' OR a.role='admin'
+          OR EXISTS(SELECT FROM model_default b WHERE b.org=t.org AND b.usage='reader' AND b.model=t.model)
+          OR (a.role='premium' AND EXISTS(SELECT FROM model_grant g WHERE g.account=t.owner AND g.model=t.model))
+          OR (NOT jsonb_exists(t.settings,'selection') AND NOT EXISTS(
+           SELECT FROM access_event x WHERE x.org=t.org AND x.action='revoke.models'
+           AND x.reference=t.owner AND x.reason=t.model AND x.at>=t.created)))
+        AND (:term='' OR strpos(lower(concat_ws(' ',t.id,t.journey,d.title,a.label,t.kind,t.state)),lower(:term))>0)
+    ), totals AS (
+      SELECT jsonb_object_agg(state,n) AS counts FROM
+        (SELECT state,count(*) AS n FROM visible GROUP BY state) g
+    ), selected AS (
+      SELECT t.*,coalesce(v.title,'') AS title,v.label,s.*
+      FROM visible v JOIN task t ON t.id=v.id
+      CROSS JOIN LATERAL (SELECT count(*) AS total,
+        count(*) FILTER(WHERE state='complete') AS done,
+        count(*) FILTER(WHERE state='failed') AS failed,
+        max(worker) FILTER(WHERE state='leased') AS worker FROM task_unit WHERE task=t.id) s
+      WHERE :state='' OR v.state=:state
+    ), page AS (
+      SELECT *,row_number() OVER (ORDER BY {order[sort]} {direction},id {direction}) AS seq
+      FROM selected ORDER BY seq OFFSET :skip LIMIT :size
+    )
+    SELECT totals.counts,page.* FROM totals LEFT JOIN page ON TRUE ORDER BY seq""",
         o=u.org,
         u=u.id,
         all=bool(reason),
         kind=kind or "",
         term=term.strip(),
+        state=state or "",
+        skip=offset,
+        size=limit,
     ).all()
-    visible = []
-    for row in rows:
-        try:
-            allowed(c, row, execution=False)
-        except PermissionError:
-            continue
-        visible.append(brief(c, row))
-    counts = {s: sum(x["state"] == s for x in visible) for s in State.__args__}
-    filtered = [x for x in visible if not state or x["state"] == state]
-    filtered.sort(
-        key=lambda x: (
-            x["done"] / x["total"] if sort == "progress" else x[sort],
-            x["id"],
-        ),
-        reverse=desc,
-    )
+    counts = {s: 0 for s in State.__args__}
+    counts.update(records[0].counts or {})
+    items = [
+        {
+            k: v
+            for k, v in row.items()
+            if k not in {"counts", "seq", "fingerprint", "operation", "legacy"}
+        }
+        for row in records
+        if row.id
+    ]
     return dict(
-        counts=counts, total=len(filtered), items=filtered[offset : offset + limit]
+        counts=counts,
+        total=counts[state] if state else sum(counts.values()),
+        items=items,
     )
 
 
