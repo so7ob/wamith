@@ -68,7 +68,12 @@ type Job = {
   updated: string
   created: string
   journey: string
-  settings: { model_version?: string; scope?: number[] }
+  settings: {
+    profile?: string
+    replaces?: { task: string; attempt: string; reason: string }
+    model_version?: string
+    scope?: number[]
+  }
 }
 type Detail = Job & {
   units: {
@@ -163,28 +168,37 @@ function badge(state: string) {
   return <span className={'badge5 ' + state}>{states[state] || state}</span>
 }
 function Create({
+  failed,
   user,
   open,
   close,
 }: {
   user: User
   open: (id: string) => void
+  failed?: Detail
   close: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
-  const [books, set] = useState<{ title: string; id: string }[]>([])
+  const [books, set] = useState<
+    { title: string; id: string; version?: string; pages?: number }[]
+  >([])
   const [models, list] = useState<
     { id: string; name: string; version: string; preferred: boolean }[]
   >([])
-  const [kind, pick] = useState('read')
+  const [kind, pick] = useState(failed?.kind || 'read')
   const [error, say] = useState('')
   const [busy, wait] = useState(false)
   const intent = useRef({ signature: '', key: '' })
   useEffect(() => {
     const dlg = ref.current!
     dlg.showModal()
-    request<{ items: typeof books }>('books')
-      .then((x) => set(x.items))
+    request<{ items: typeof books }>(
+      failed ? 'tasks/' + failed.id + '/sources' : 'books',
+    )
+      .then((x) => {
+        set(x.items)
+        if (failed && !x.items.length) say('لا توجد مصادر بديلة متاحة')
+      })
       .catch((e) => say(message(e)))
     request<{ models: typeof models }>('capabilities')
       .then((x) => list(x.models))
@@ -195,7 +209,7 @@ function Create({
     <dialog
       ref={ref}
       className="surface composer5"
-      aria-label="تحويل جديد"
+      aria-label={failed ? 'إعادة اختيار المصدر' : 'تحويل جديد'}
       onCancel={(e) => {
         e.preventDefault()
         if (!busy) close()
@@ -213,7 +227,22 @@ function Create({
             pages.some((v) => !Number.isInteger(v) || v < 1)
           )
             return say('أدخل أرقام صفحات مختلفة وموجبة')
+          const source = books.find((x) => x.id === f.get('document'))
+          if (
+            failed &&
+            (!source?.version || pages.some((n) => n > (source.pages || 0)))
+          )
+            return say('راجع نطاق الصفحات للمصدر المختار')
           const payload = {
+            ...(failed
+              ? {
+                  replaces: failed.id,
+                  failed_attempt: failed.attempts.find(
+                    (a) => a.ordinal === failed.attempt,
+                  )?.id,
+                  source_version: source?.version,
+                }
+              : {}),
             kind,
             document: f.get('document'),
             pages,
@@ -225,6 +254,7 @@ function Create({
           const signature = JSON.stringify(payload)
           if (intent.current.signature !== signature)
             intent.current = { signature, key: crypto.randomUUID() }
+          say('')
           wait(true)
           try {
             const v = await request<{ id: string }>('tasks', {
@@ -238,12 +268,20 @@ function Create({
           }
         }}
       >
-        <h2>تحويل جديد</h2>
+        <h2>{failed ? 'إعادة اختيار المصدر' : 'تحويل جديد'}</h2>
+        {failed && (
+          <p>
+            ستنشأ مهمة مستقلة عن <bdi>{failed.id.slice(0, 8)}</bdi> · المحاولة{' '}
+            {failed.attempt} · {reasons[failed.reason] || failed.reason}. لن
+            تنتقل النتائج أو التصحيحات.
+          </p>
+        )}
         <p>اختر مصدرًا مسجلًا في مكتبتك.</p>
         <label>
           نوع المهمة
           <select
             name="kind"
+            disabled={!!failed}
             value={kind}
             onChange={(e) => pick(e.target.value)}
           >
@@ -265,13 +303,20 @@ function Create({
                 {books.map((x) => (
                   <option key={x.id} value={x.id}>
                     {x.title} · {x.id.slice(0, 8)}
+                    {x.version &&
+                      ' · ' + x.pages + ' صفحة · ' + x.version.slice(0, 8)}
                   </option>
                 ))}
               </select>
             </label>
             <label>
               الصفحات بالترتيب
-              <input dir="ltr" name="scope" placeholder="1, 3, 7" />
+              <input
+                dir="ltr"
+                name="scope"
+                defaultValue={failed?.settings.scope?.join(',')}
+                placeholder="1, 3, 7"
+              />
             </label>
             <small>اتركه فارغًا لكل الصفحات المتاحة.</small>
           </>
@@ -305,7 +350,7 @@ function Create({
             </label>
             <label>
               ملف المعالجة
-              <select name="profile">
+              <select name="profile" defaultValue={failed?.settings.profile}>
                 <option value="quality">جودة</option>
                 <option value="balanced">متوازن</option>
                 <option value="fast">سريع</option>
@@ -323,8 +368,11 @@ function Create({
         </label>
         {error && <p role="alert">{error}</p>}
         <div className="tools4">
-          <button className="primary4" disabled={busy}>
-            إرسال المهمة
+          <button
+            className="primary4"
+            disabled={busy || (!!failed && !books.length)}
+          >
+            {failed ? 'تأكيد المصدر الجديد' : 'إرسال المهمة'}
           </button>
           <button type="button" disabled={busy} onClick={close}>
             إلغاء
@@ -335,6 +383,8 @@ function Create({
   )
 }
 function Task({
+  user,
+  open,
   id,
   reason,
   back,
@@ -343,8 +393,12 @@ function Task({
   id: string
   reason: string
   back: () => void
+  user: User
+  open: (id: string) => void
   library: (id: string) => void
 }) {
+  const [replacement, replace] = useState<Detail>()
+  const sourceButton = useRef<HTMLButtonElement>(null)
   const [data, set] = useState<Detail>()
   const [error, say] = useState('')
   const [selected, select] = useState('')
@@ -430,6 +484,24 @@ function Task({
       {!data && !error && <p role="status">جارٍ تحميل المهمة…</p>}
       {data && (
         <>
+          {replacement && (
+            <Create
+              failed={replacement}
+              user={user}
+              open={open}
+              close={() => {
+                replace(undefined)
+                requestAnimationFrame(() => sourceButton.current?.focus())
+              }}
+            />
+          )}
+          {data.settings.replaces && (
+            <p>
+              مصدر بديل للمهمة <bdi>{data.settings.replaces.task}</bdi> ·{' '}
+              {reasons[data.settings.replaces.reason] ||
+                data.settings.replaces.reason}
+            </p>
+          )}
           <h2>{data.title || kinds[data.kind]}</h2>
           <p data-reference={data.context.attempt || 'unknown'}>
             مرجع المتابعة ·{' '}
@@ -450,7 +522,9 @@ function Task({
             </b>
             <span>{reasons[data.reason] || data.reason}</span>
           </div>
-          {progress(data)}
+          <div id="summary5" tabIndex={-1}>
+            {progress(data)}
+          </div>
           <p>
             معرّف الرحلة · <bdi>{data.journey}</bdi>
           </p>
@@ -489,11 +563,34 @@ function Task({
                       إعادة المحاولة
                     </button>
                   )}
+                {data.document &&
+                  ['failed', 'partial'].includes(data.state) && (
+                    <button ref={sourceButton} onClick={() => replace(data)}>
+                      إعادة اختيار المصدر
+                    </button>
+                  )}
                 {data.document && (
                   <button onClick={() => library(data.document!)}>
                     فتح في مكتبتي
                   </button>
                 )}
+              </>
+            )}
+            {data.kind === 'read' && (
+              <>
+                <button
+                  onClick={() => document.getElementById('summary5')?.focus()}
+                >
+                  تقدم الصفحات
+                </button>
+                <button
+                  onClick={() => {
+                    document.getElementById('units5')?.focus()
+                    document.getElementById('units5')?.scrollIntoView()
+                  }}
+                >
+                  تقدم كل صفحة
+                </button>
               </>
             )}
             <button
@@ -515,7 +612,7 @@ function Task({
               تنزيل مرجع المتابعة
             </button>
           </div>
-          <h3 id="units5">
+          <h3 id="units5" tabIndex={-1}>
             {data.kind === 'read' ? 'تقدّم كل صفحة' : 'وحدات العمل'}
           </h3>
           <div className="units5">
@@ -816,6 +913,8 @@ export function Jobs({
         <Notices open={(key) => change('jobs', key)} />
       ) : selected ? (
         <Task
+          user={user}
+          open={open}
           key={selected}
           id={selected}
           reason={admin ? reason : ''}
