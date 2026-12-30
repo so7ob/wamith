@@ -333,11 +333,23 @@ function Workspace({
     else next()
   }
   const target =
-    /^#jobs\/([a-f0-9-]{36}\/[0-9]+\/(?:[a-f0-9-]{36}|unknown))$/.exec(
+    /^#jobs\/([a-f0-9-]{36}(?:\/[0-9]+\/(?:[a-f0-9-]{36}|unknown))?)$/.exec(
       location.hash,
     )
+  const direct = location.hash.slice(1)
+  const linked = [
+    'jobs',
+    'notices',
+    ...(user.role === 'admin' ? management : []),
+  ]
   const [page, go] = useState(
-    target ? 'jobs' : location.hash.startsWith('#book/') ? 'books' : 'account',
+    linked.includes(direct)
+      ? direct
+      : target
+        ? 'jobs'
+        : location.hash.startsWith('#book/')
+          ? 'books'
+          : 'account',
   )
   useEdges(page)
   const [filters, filter] = useState<{
@@ -360,7 +372,9 @@ function Workspace({
           ? '/#book/' + encodeURIComponent(member)
           : key === 'jobs' && member
             ? '/#jobs/' + member
-            : '/',
+            : linked.includes(key)
+              ? '/#' + key
+              : '/',
       )
       returnTo(page === 'jobs' && key === 'books' && !!member)
       select(member)

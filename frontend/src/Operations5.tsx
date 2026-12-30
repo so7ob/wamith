@@ -192,6 +192,10 @@ export function Limits({
                 }
               />
             </label>
+            <small>
+              تطبّق على الموظف المحدد وحده. اترك القيمة فارغة للعودة إلى حد
+              الدور.
+            </small>
             <button disabled={busy}>حفظ حصة الموظف</button>
           </form>
         )}
@@ -215,114 +219,123 @@ export function Limits({
             }
           }}
         >
-          <h2>حدود الاستخدام لكل دور</h2>
-          <p>
-            قيم المختبر قابلة للتغيير. حصة الموظف المحددة تتقدم على قيمة الدور.
-          </p>
-          {(Object.keys(roles) as (keyof typeof roles)[]).map((k) => (
-            <div className="tools4" key={k}>
-              <b>{roles[k]}</b>
-              {(['gb', 'pages', 'parallel'] as const).map((field, i) => (
-                <label key={field}>
-                  {['جيجابايت', 'صفحات يومية', 'مهام متزامنة'][i]}
+          <div className="policy51">
+            <h2>حدود الاستخدام لكل دور</h2>
+            <p>
+              قيم المختبر قابلة للتغيير. حصة الموظف المحددة تتقدم على قيمة
+              الدور.
+            </p>
+            {(Object.keys(roles) as (keyof typeof roles)[]).map((k) => (
+              <div className="tools4" key={k}>
+                <b>{roles[k]}</b>
+                {(['gb', 'pages', 'parallel'] as const).map((field, i) => (
+                  <label key={field}>
+                    {['جيجابايت', 'صفحات يومية', 'مهام متزامنة'][i]}
+                    <input
+                      type="number"
+                      required
+                      min={1}
+                      value={policy[k][field]}
+                      onChange={(e) =>
+                        edit({
+                          ...policy,
+                          [k]: {
+                            ...policy[k],
+                            [field]: Number(e.target.value),
+                          },
+                        })
+                      }
+                    />
+                  </label>
+                ))}
+              </div>
+            ))}
+          </div>
+          <div className="policy51">
+            <h2>خادم المعالجة</h2>
+            <p>سياسة الجهة · ترتيب الطوابير ونافذة التدريب</p>
+            <div className="tools4">
+              <label>
+                ترتيب الأولوية
+                <select
+                  value={policy.order}
+                  onChange={(e) => edit({ ...policy, order: e.target.value })}
+                >
+                  <option value="interactive">
+                    القراءة ثم التصدير ثم التدريب
+                  </option>
+                  <option value="fifo">حسب الوصول</option>
+                </select>
+              </label>
+              {(['start', 'end'] as const).map((k, i) => (
+                <label key={k}>
+                  {i ? 'نهاية النافذة' : 'بداية نافذة التدريب'}
                   <input
-                    type="number"
                     required
-                    min={1}
-                    value={policy[k][field]}
-                    onChange={(e) =>
-                      edit({
-                        ...policy,
-                        [k]: { ...policy[k], [field]: Number(e.target.value) },
-                      })
-                    }
+                    type="time"
+                    value={policy[k]}
+                    onChange={(e) => edit({ ...policy, [k]: e.target.value })}
                   />
                 </label>
               ))}
-            </div>
-          ))}
-          <h2>خادم المعالجة</h2>
-          <div className="tools4">
-            <label>
-              ترتيب الأولوية
-              <select
-                value={policy.order}
-                onChange={(e) => edit({ ...policy, order: e.target.value })}
-              >
-                <option value="interactive">
-                  القراءة ثم التصدير ثم التدريب
-                </option>
-                <option value="fifo">حسب الوصول</option>
-              </select>
-            </label>
-            {(['start', 'end'] as const).map((k, i) => (
-              <label key={k}>
-                {i ? 'نهاية النافذة' : 'بداية نافذة التدريب'}
+              <label>
+                المنطقة الزمنية
                 <input
                   required
-                  type="time"
-                  value={policy[k]}
-                  onChange={(e) => edit({ ...policy, [k]: e.target.value })}
+                  dir="ltr"
+                  value={policy.zone}
+                  onChange={(e) => edit({ ...policy, zone: e.target.value })}
                 />
               </label>
-            ))}
-            <label>
-              المنطقة الزمنية
-              <input
-                required
-                dir="ltr"
-                value={policy.zone}
-                onChange={(e) => edit({ ...policy, zone: e.target.value })}
-              />
-            </label>
-            <label>
-              عتبة الضغط بالمهام
-              <input
-                required
-                type="number"
-                min="1"
-                value={policy.threshold}
-                onChange={(e) =>
-                  edit({ ...policy, threshold: +e.target.value })
+              <label>
+                عتبة الضغط بالمهام
+                <input
+                  required
+                  type="number"
+                  min="1"
+                  value={policy.threshold}
+                  onChange={(e) =>
+                    edit({ ...policy, threshold: +e.target.value })
+                  }
+                />
+              </label>
+            </div>
+            <small>
+              تساوي الوقتين يتيح التدريب طوال اليوم. يسري التعليق بين وحدتين مع
+              إبقاء آخر نقطة حفظ.
+            </small>
+            {(['rotate', 'alert', 'pause'] as const).map((k, i) => (
+              <label className="row4" key={k}>
+                <input
+                  type="checkbox"
+                  checked={policy[k]}
+                  onChange={(e) => edit({ ...policy, [k]: e.target.checked })}
+                />
+                {
+                  [
+                    'توزيع دوري بين المستخدمين',
+                    'إخطار صاحب الحساب عند بلوغ 80٪',
+                    'تعليق التدريب عند ازدياد الضغط',
+                  ][i]
                 }
-              />
-            </label>
-          </div>
-          <small>
-            تساوي الوقتين يتيح التدريب طوال اليوم. يسري التعليق بين وحدتين مع
-            إبقاء آخر نقطة حفظ.
-          </small>
-          {(['rotate', 'alert', 'pause'] as const).map((k, i) => (
-            <label className="row4" key={k}>
-              <input
-                type="checkbox"
-                checked={policy[k]}
-                onChange={(e) => edit({ ...policy, [k]: e.target.checked })}
-              />
-              {
-                [
-                  'توزيع دوري بين المستخدمين',
-                  'إخطار صاحب الحساب عند بلوغ 80٪',
-                  'تعليق التدريب عند ازدياد الضغط',
-                ][i]
-              }
-            </label>
-          ))}
-          <div className="tools4">
-            <button disabled={busy} className="primary4">
-              <Save size={17} />
-              حفظ الحصص
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                request<typeof history>('policy/history')
-                  .then(audit)
-                  .catch((e) => say(message(e)))
-              }
-            >
-              سجل التغييرات
-            </button>
+              </label>
+            ))}
+            <div className="tools4">
+              <button disabled={busy} className="primary4">
+                <Save size={17} />
+                حفظ الحصص
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  request<typeof history>('policy/history')
+                    .then(audit)
+                    .catch((e) => say(message(e)))
+                }
+              >
+                سجل التغييرات
+              </button>
+            </div>
           </div>
           {history.map((x) => (
             <details key={x.at}>
@@ -339,7 +352,33 @@ export function Limits({
     </>
   )
 }
+type Sample = {
+  instance?: string
+  started?: number
+  measured: number
+  state: string
+  rss: number | null
+  cpu_seconds: number | null
+}
 type Health = {
+  services: {
+    app: Sample
+    processing: Sample & {
+      configured: string[]
+      active: string[]
+      seen?: number
+    }
+    host: {
+      cores: number
+      load: number
+      memory: number
+      available: number
+      disk: number
+      free: number
+      gpu: number[][] | null
+      measured: number
+    }
+  }
   cpu: number
   free: number
   application: string
@@ -350,9 +389,129 @@ type Health = {
     seen: string
     responding: boolean
     busy: number
+    last_success?: string
   }[]
 }
+const incident: Record<string, string> = {
+  leased: 'إسناد وحدة',
+  published: 'تثبيت النتيجة',
+  created: 'إنشاء المهمة',
+  accepted: 'استلام المهمة',
+  queue: 'في قائمة الانتظار',
+  input: 'تعذّرت قراءة المصدر',
+  processing: 'تنفيذ المعالجة',
+  held: 'تعليق المهمة',
+  waiting: 'انتظار',
+  partial: 'إنجاز جزئي',
+  failed: 'تعذّرت المعالجة',
+  owner: 'طلب المالك',
+  retry: 'إعادة محاولة',
+  expired: 'انتهاء الحجز',
+  recovery: 'استعادة العمل',
+  resume: 'استئناف الناقص',
+  capacity: 'نفاد الحصة',
+  resource: 'تعذر المورد',
+  single: 'معالجة وحدة محددة',
+  permissions: 'تعليق بسبب الصلاحيات',
+  timeout: 'انتهاء المهلة',
+  published_duplicate: 'استلام متكرر',
+  window: 'خارج نافذة التدريب',
+  pressure: 'ضغط المعالجة',
+  pending: 'انتظار الاستئناف',
+  done: 'اكتملت الوحدات',
+}
+const levels: Record<string, string> = {
+  info: 'معلومة',
+  warning: 'تحذير',
+  error: 'خطأ',
+}
+const serviceStatus: Record<string, string> = {
+  ready: 'جاهز',
+  degraded: 'تشغيل جزئي',
+  disconnected: 'منقطع',
+}
+const measured = (v?: number) =>
+  v ? time(new Date(v * 1000).toISOString()) : 'غير متاح'
+function Services({ services: { app, processing, host } }: Health) {
+  const bytes = (v: number | null, unit = 1e9) =>
+    v == null
+      ? 'غير متاح'
+      : (v / unit).toFixed(2) + (unit === 1e9 ? ' ج.ب' : ' م.ب')
+  return (
+    <>
+      <div className="services51">
+        {[app, processing].map((x, i) => (
+          <article
+            key={i}
+            className="tile5"
+            data-service={i ? 'processing' : 'app'}
+            data-state={x.state}
+          >
+            <div className="stage51">
+              <b>{i ? 'خادم المعالجة' : 'خادم التطبيق والبيانات'}</b>
+              <strong className={'service51 ' + x.state}>
+                {serviceStatus[x.state]}
+              </strong>
+            </div>
+            <p>
+              {i
+                ? 'معالجة على CPU · ' +
+                  processing.active.length +
+                  ' من ' +
+                  processing.configured.length +
+                  ' عمّال'
+                : 'FastAPI · PostgreSQL'}
+            </p>
+            <small>
+              آخر نبض · {measured(i ? processing.seen : x.measured)}
+            </small>
+            <p>
+              الذاكرة {bytes(x.rss, 1e6)} · وقت المعالج{' '}
+              {x.cpu_seconds?.toFixed(1) ?? 'غير متاح'} ث
+            </p>
+            {i === 1 && <span>{processing.configured.join(' · ')}</span>}
+            {i === 1 && x.state !== 'ready' && (
+              <p role="status">
+                لم يصل نبض حديث من{' '}
+                {processing.configured
+                  .filter((k) => !processing.active.includes(k))
+                  .join('، ') || 'خدمة المعالجة'}
+                . افحص الخدمة وقناة الاتصال.
+              </p>
+            )}
+            <details>
+              <summary>تفاصيل المثيل</summary>
+              <bdi>{x.instance || 'غير متاح'}</bdi>
+              <p>البدء · {measured(x.started)}</p>
+              <p>القياس · {measured(x.measured)}</p>
+            </details>
+          </article>
+        ))}
+      </div>
+      <div className="device51">
+        <b>جهاز واحد · موارد مشتركة</b>
+        <small>القياس · {measured(host.measured)}</small>
+        <span>
+          {host.cores} معالجًا منطقيًا · حمل الدقيقة {host.load.toFixed(2)}
+        </span>
+        <span>
+          الذاكرة المتاحة {bytes(host.available)} من {bytes(host.memory)}
+        </span>
+        <span>
+          التخزين المتاح {bytes(host.free)} من {bytes(host.disk)}
+        </span>
+        <span>
+          GPU ·{' '}
+          {host.gpu
+            ?.map((g) => g[0] + '٪ · ' + g[1] + ' / ' + g[2] + ' MiB')
+            .join('، ') || 'غير متاح'}
+        </span>
+      </div>
+    </>
+  )
+}
 type Log = {
+  level: string
   id: number
   task: string
   code: string
@@ -376,15 +535,26 @@ export function Monitor({ logs }: { logs: boolean }) {
     let active = true
     say('')
     function fail(e: unknown) {
-      if (active) say(message(e))
+      if (active) {
+        say(message(e))
+        if (!logs) set(undefined)
+      }
     }
+    let again: number
     const timer = setTimeout(() => {
       if (!logs)
         request<Health>('work/health')
           .then((x) => {
-            if (active) set(x)
+            if (active) {
+              set(x)
+              say('')
+            }
           })
           .catch(fail)
+          .finally(() => {
+            if (active)
+              again = window.setTimeout(() => refresh((v) => v + 1), 5000)
+          })
       else
         request<Log[]>(
           'operations' + param + (before ? '&before=' + before : ''),
@@ -397,6 +567,7 @@ export function Monitor({ logs }: { logs: boolean }) {
     return () => {
       active = false
       clearTimeout(timer)
+      clearTimeout(again)
     }
   }, [rev, param, before, logs])
   return (
@@ -416,18 +587,13 @@ export function Monitor({ logs }: { logs: boolean }) {
       {error && <p role="alert">{error}</p>}
       {!logs && data && (
         <>
-          <div className="counts5">
-            <div>
-              <b>خادم التطبيق والبيانات</b>
-              <p>
-                {data.application} · {data.database}
-              </p>
-            </div>
-            <div>
-              المعالجات المنطقية · {data.cpu}
-              <p>المتاح · {(data.free / 1e9).toFixed(2)} جيجابايت</p>
-            </div>
-          </div>
+          {data.services ? (
+            <Services {...data} />
+          ) : (
+            <p>
+              {data.application} · {data.database}
+            </p>
+          )}
           <h3>عمّال المعالجة</h3>
           {!data.workers.length && <p>لم يتصل عامل بعد.</p>}
           {data.workers.map((w) => (
@@ -437,7 +603,13 @@ export function Monitor({ logs }: { logs: boolean }) {
               <b className="tag5">
                 {!w.responding ? 'انقطع النبض' : w.busy ? 'يعالج' : 'متصل'}
               </b>
-              <time>{time(w.seen)}</time>
+              <time>
+                {time(w.seen)}
+                <small>
+                  آخر نجاح ·{' '}
+                  {w.last_success ? time(w.last_success) : 'غير متاح'}
+                </small>
+              </time>
             </article>
           ))}
         </>
@@ -522,9 +694,32 @@ export function Monitor({ logs }: { logs: boolean }) {
                 {rows.map((r) => (
                   <tr key={r.id}>
                     <td>{time(r.at)}</td>
-                    <td>{states[r.code] || r.code}</td>
                     <td>
-                      <bdi>{r.task}</bdi>
+                      <b>
+                        {incident[r.code] || states[r.code] || 'حدث تشغيلي'}
+                      </b>
+                      <small>
+                        {levels[r.level]} · {r.worker ? 'المعالجة' : 'التطبيق'}
+                      </small>
+                      <details>
+                        <summary>تفاصيل</summary>
+                        <bdi>{r.code}</bdi>
+                        <p>
+                          الرحلة · <bdi>{r.journey}</bdi>
+                        </p>
+                        <button
+                          onClick={() =>
+                            navigator.clipboard
+                              .writeText(r.task)
+                              .catch(() => say('تعذّر النسخ'))
+                          }
+                        >
+                          نسخ معرّف المهمة
+                        </button>
+                      </details>
+                    </td>
+                    <td>
+                      <bdi title={r.task}>{r.task.slice(0, 8)}</bdi>
                     </td>
                     <td>{r.worker || '—'}</td>
                     <td>{r.attempt}</td>
@@ -604,7 +799,7 @@ export function Notices({ open }: { open: (key: string) => void }) {
     }
   }
   return (
-    <>
+    <div className="notices51">
       <section className="surface">
         <div className="tools4">
           <h2>الإشعارات</h2>
@@ -669,6 +864,6 @@ export function Notices({ open }: { open: (key: string) => void }) {
         </button>
         <p role="status">{note}</p>
       </section>
-    </>
+    </div>
   )
 }
