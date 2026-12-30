@@ -9,6 +9,8 @@ if __name__ == "__main__":
         host=APP_HOST,
         port=APP_PORT,
         access_log=False,
+        # Bound idle client drain within the independent service stop deadline.
+        timeout_graceful_shutdown=5,
         proxy_headers=False,
         ssl_keyfile=str(root() / "app.key"),
         ssl_certfile=str(root() / "app.crt"),
