@@ -69,3 +69,19 @@ def test_history_is_not_execution(c, users, tmp_path):
     assert (
         list_tasks(c, user, None, "", None, None, "created", True, 0, 20)["total"] == 0
     )
+
+
+def test_page_keeps_authorized_counts_even_past_end(c, users):
+    _, owner, _, _ = users
+    user = query(c, "select * from account where id=:i", i=owner).one()
+    for sort in (
+        "title",
+        "total",
+        "progress",
+        "priority",
+        "updated",
+        "state",
+        "created",
+    ):
+        result = list_tasks(c, user, None, "", None, "complete", sort, False, 20, 10)
+        assert not result["items"] and not sum(result["counts"].values())
