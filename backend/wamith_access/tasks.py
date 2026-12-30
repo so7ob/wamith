@@ -6,7 +6,7 @@ from typing import Literal
 from fastapi import Request, Query
 from pydantic import Field, model_validator
 from wamith_data import schema as t
-from wamith_data.library import access, put
+from wamith_data.library import access, put, library
 from wamith_data.storage import lock, Store
 from .core import query as q, sha, event
 from .directory import Change
@@ -42,6 +42,9 @@ def canonical(value):
 
 
 class Submit(Change):
+    replaces: UUID | None = None
+    failed_attempt: UUID | None = None
+    source_version: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     operation: UUID
     kind: Kind
     document: str | None = Field(default=None, min_length=1, max_length=80)
@@ -53,6 +56,9 @@ class Submit(Change):
 
     @model_validator(mode="after")
     def scope(self):
+        link = (self.replaces, self.failed_attempt, self.source_version)
+        if any(link) and (not all(link) or self.kind == "training"):
+            raise ValueError("incomplete source replacement")
         if (
             (self.kind == "training") != (self.document is None)
             or len(set(self.pages)) != len(self.pages)
@@ -169,10 +175,22 @@ def attempt(c, row, previous=None):
         )
 
 
+def failure(c, u, key, *, locked=False):
+    row = checked(c, u, key, write=locked)
+    if row.owner != u.id or not row.document or row.state not in ("failed", "partial"):
+        raise PermissionError()
+    return row
+
+
 def create(c, u, body, trace):
     operation = str(body.operation)
     lock(c, "task/" + u.id + "/" + operation)
-    fingerprint = sha(canonical(body.model_dump(mode="json")))
+    request = body.model_dump(mode="json")
+    # Keep the original operation fingerprint when no extension was requested.
+    for field in ("replaces", "failed_attempt", "source_version"):
+        if request[field] is None:
+            del request[field]
+    fingerprint = sha(canonical(request))
     existing = q(
         c, "SELECT * FROM task WHERE owner=:a AND operation=:k", a=u.id, k=operation
     ).first()
@@ -204,6 +222,25 @@ def create(c, u, body, trace):
             .one()
             .digest,
         )
+        if body.replaces:
+            prior = failure(c, u, str(body.replaces), locked=True)
+            item = q(
+                c,
+                "SELECT id,reason FROM task_attempt WHERE id=:id AND task=:key AND ordinal=:n AND state IN ('failed','partial')",
+                id=str(body.failed_attempt),
+                key=prior.id,
+                n=prior.attempt,
+            ).first()
+            if not item or prior.kind != body.kind:
+                raise PermissionError()
+            if settings["document_version"] != body.source_version or (
+                doc.id == prior.document
+                and prior.settings["document_version"] == body.source_version
+            ):
+                raise ValueError("source changed or unchanged replacement")
+            settings["replaces"] = dict(
+                task=prior.id, attempt=item.id, reason=item.reason
+            )
         pages = q(
             c,
             """SELECT p.id,p.number,p.image,a.digest,
@@ -531,6 +568,30 @@ def register(api, actor):
         return [
             brief(c, checked(c, u, key, body.reason)) for key in dict.fromkeys(body.ids)
         ]
+
+    @api.get("/tasks/{key}/sources")
+    def alternatives(r: Request, key: UUID):
+        """Existing, available sources belonging to the owner of a failed job."""
+        c, u = context(r, "alternatives", str(key))
+        row = failure(c, u, str(key))
+        return dict(
+            items=q(
+                c,
+                """SELECT d.id,d.title,a.digest AS version,count(*) AS pages
+            FROM document d JOIN artifact a ON a.id=d.original AND a.owner=d.owner
+            JOIN page p ON p.document=d.id
+            LEFT JOIN artifact i ON i.id=p.image AND i.owner=d.owner AND i.bucket='pages'
+            WHERE d.owner=:u AND d.org=:o AND NOT d.deleted AND d.id=ANY(CAST(:ids AS text[]))
+            AND (d.id<>:old OR a.digest<>:version)
+            GROUP BY d.id,a.digest HAVING :kind<>'read' OR count(i.id)=count(*) ORDER BY d.title,d.id""",
+                u=u.id,
+                o=u.org,
+                ids=[d.id for d in library(c, u.id)],
+                old=row.document,
+                version=row.settings["document_version"],
+                kind=row.kind,
+            ).all()
+        )
 
     @api.get("/tasks/{key}")
     def task(
