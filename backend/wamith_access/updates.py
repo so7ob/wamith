@@ -45,7 +45,9 @@ def announce(c, row, state):
 def inbox(c, user, ids=None):
     items = q(
         c,
-        """SELECT id,task,attempt,kind,at,seen FROM task_notice
+        """SELECT id,task,attempt,kind,at,seen,
+ (SELECT a.id FROM task_attempt a WHERE a.task=n.task AND a.ordinal=n.attempt) AS attempt_id
+ FROM task_notice n
  WHERE org=:o AND owner=:a AND (CAST(:ids AS bigint[]) IS NULL OR id=ANY(CAST(:ids AS bigint[]))) ORDER BY id DESC""",
         o=user.org,
         a=user.id,

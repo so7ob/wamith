@@ -82,7 +82,14 @@ type Detail = Job & {
   }[]
   events: { id: number; code: string; trace: string; at: string }[]
   attempts: { id: string; ordinal: number; state: string; reason: string }[]
-  context: { attempt: string; journey: string; task: string }
+  executable: boolean
+  context: {
+    ordinal?: number
+    notice?: number
+    attempt: string | null
+    journey: string
+    task: string
+  }
 }
 type Results = { total: number; items: Job[]; counts: Record<string, number> }
 type View = {
@@ -343,9 +350,16 @@ function Task({
   const [selected, select] = useState('')
   const [rev, refresh] = useState(0)
   const [busy, wait] = useState(false)
-  const path = 'tasks/' + id
+  const [task, notice, attempt] = id.split('/')
+  const path = 'tasks/' + task
   const suffix = '?reason=' + reason
-  const query = reason ? suffix : '?'
+  const query = reason
+    ? suffix
+    : notice
+      ? '?notice=' +
+        notice +
+        (attempt === 'unknown' ? '' : '&attempt=' + attempt)
+      : '?'
   const cursor = useRef(0)
   useEffect(() => {
     let active = true,
@@ -401,7 +415,7 @@ function Task({
   const unit = data?.units.find((v) => v.id === selected)
   const link = unit ? path + '/results/' + unit.id + (reason ? suffix : '') : ''
   return (
-    <section className="surface detail5" data-task={id}>
+    <section className="surface detail5" data-task={task}>
       <div className="tools4">
         <button onClick={back}>
           <ArrowRight size={16} />
@@ -417,6 +431,18 @@ function Task({
       {data && (
         <>
           <h2>{data.title || kinds[data.kind]}</h2>
+          <p data-reference={data.context.attempt || 'unknown'}>
+            مرجع المتابعة ·{' '}
+            {data.context.ordinal
+              ? 'المحاولة ' + data.context.ordinal
+              : 'محاولة الإشعار غير محددة'}
+            {notice ? ' · من الإشعار' : ' · الحالية'}
+          </p>
+          {!data.executable && (
+            <p role="status">
+              يتطلب التنفيذ تفويض النموذج المثبّت. السجل محفوظ.
+            </p>
+          )}
           <div className="tools4">
             {badge(data.state)}
             <b>
@@ -429,7 +455,7 @@ function Task({
             معرّف الرحلة · <bdi>{data.journey}</bdi>
           </p>
           <p>
-            المحاولة {data.attempt} · العامل {data.worker || '—'} ·{' '}
+            المحاولة الحالية {data.attempt} · العامل {data.worker || '—'} ·{' '}
             {data.settings.model_version}
           </p>
           <div className="tools4">
@@ -445,22 +471,24 @@ function Task({
                     إلغاء المهمة
                   </button>
                 )}
-                {['partial', 'held'].includes(data.state) && (
-                  <button
-                    disabled={busy}
-                    onClick={() => act('resume', 'استئناف الناقص')}
-                  >
-                    استئناف الناقص
-                  </button>
-                )}
-                {['failed', 'cancelled'].includes(data.state) && (
-                  <button
-                    disabled={busy}
-                    onClick={() => act('retry', 'إعادة المحاولة')}
-                  >
-                    إعادة المحاولة
-                  </button>
-                )}
+                {data.executable &&
+                  ['partial', 'held'].includes(data.state) && (
+                    <button
+                      disabled={busy}
+                      onClick={() => act('resume', 'استئناف الناقص')}
+                    >
+                      استئناف الناقص
+                    </button>
+                  )}
+                {data.executable &&
+                  ['failed', 'cancelled'].includes(data.state) && (
+                    <button
+                      disabled={busy}
+                      onClick={() => act('retry', 'إعادة المحاولة')}
+                    >
+                      إعادة المحاولة
+                    </button>
+                  )}
                 {data.document && (
                   <button onClick={() => library(data.document!)}>
                     فتح في مكتبتي
@@ -532,7 +560,7 @@ function Task({
                   </div>
                 </>
               )}
-              {!reason && unit.state === 'failed' && (
+              {data.executable && !reason && unit.state === 'failed' && (
                 <button
                   onClick={() =>
                     act('retry?number=' + unit.number, 'إعادة المحاولة')

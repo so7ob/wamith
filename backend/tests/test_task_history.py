@@ -85,3 +85,40 @@ def test_page_keeps_authorized_counts_even_past_end(c, users):
     ):
         result = list_tasks(c, user, None, "", None, "complete", sort, False, 20, 10)
         assert not result["items"] and not sum(result["counts"].values())
+
+
+def test_context_requires_the_notified_attempt(c, users):
+    from wamith_access.tasks import details
+    from wamith_access.dispatch import restart_remaining
+    from wamith_access.updates import inbox
+
+    org, _, _, admin = users
+    query(
+        c,
+        "INSERT INTO membership(org,account,employee,login,email,active) VALUES(:o,:u,'A','local','',true)",
+        o=org,
+        u=admin,
+    )
+    u = query(c, "SELECT * FROM account WHERE id=:a", a=admin).one()
+    job = create(c, u, Submit(operation=uuid4(), kind="training"), "start")
+    stop(c, job, "cancel")
+    first = list(inbox(c, u))[0]
+    restart_remaining(c, checked(c, u, job.id), "restart", "retry")
+    task = checked(c, u, job.id)
+    current = details(c, task)["context"]
+    assert current["ordinal"] == 2
+    assert (
+        details(c, task, notice=first.id)["context"]["attempt"]
+        == first.attempt_id
+        != current["attempt"]
+    )
+    with pytest.raises(PermissionError):
+        details(c, task, attempt_id=current["attempt"], notice=first.id)
+    old = query(
+        c,
+        "INSERT INTO task_notice(org,owner,task,attempt,kind) VALUES(:o,:u,:t,8,'partial') RETURNING id",
+        o=org,
+        u=admin,
+        t=job.id,
+    ).one()
+    assert details(c, task, notice=old.id)["context"]["attempt"] is None

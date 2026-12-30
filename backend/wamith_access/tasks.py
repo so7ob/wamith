@@ -344,7 +344,7 @@ def brief(c, row):
     }
 
 
-def details(c, row, after=0):
+def details(c, row, after=0, attempt_id=None, notice=None):
     out = brief(c, row)
     try:
         allowed(c, row)
@@ -365,9 +365,31 @@ def details(c, row, after=0):
         k=row.id,
         n=after,
     ).all()
+    target = out["attempts"][-1]
+    if notice is not None:
+        origin = q(
+            c,
+            """SELECT a.id FROM task_notice n LEFT JOIN task_attempt a
+        ON a.task=n.task AND a.ordinal=n.attempt
+        WHERE n.id=:i AND n.org=:o AND n.owner=:u AND n.task=:t""",
+            i=notice,
+            o=row.org,
+            u=row.owner,
+            t=row.id,
+        ).first()
+        if not origin or attempt_id and origin.id != attempt_id:
+            raise PermissionError()
+        attempt_id = origin.id
+        target = None
+    if attempt_id:
+        target = next((a for a in out["attempts"] if a.id == attempt_id), None)
+        if not target:
+            raise PermissionError()
     out["context"] = dict(
         task=row.id,
-        attempt=out["attempts"][-1].id,
+        attempt=target.id if target else None,
+        ordinal=target.ordinal if target else None,
+        notice=notice,
         journey=row.journey,
         document=row.document,
     )
@@ -512,11 +534,19 @@ def register(api, actor):
 
     @api.get("/tasks/{key}")
     def task(
-        r: Request, key: UUID, reason: Reason | None = None, after: int = Query(0, ge=0)
+        r: Request,
+        key: UUID,
+        reason: Reason | None = None,
+        after: int = Query(0, ge=0),
+        attempt: UUID | None = None,
+        notice: int | None = Query(None, gt=0),
     ):
         """Authoritative progress, page or step states, attempts and ordered events after a cursor."""
         c, u = context(r, "view", str(key), reason)
-        return details(c, checked(c, u, str(key), reason), after)
+        row = checked(c, u, str(key), reason)
+        if notice and u.id != row.owner:
+            raise PermissionError()
+        return details(c, row, after, str(attempt) if attempt else None, notice)
 
     @api.get("/tasks/{key}/results/{unit}")
     def result(r: Request, key: UUID, unit: UUID, reason: Reason | None = None):
