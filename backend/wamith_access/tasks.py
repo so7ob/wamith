@@ -76,7 +76,7 @@ class Selection(Change):
     reason: Reason | None = None
 
 
-def allowed(c, row):
+def allowed(c, row, *, execution=True):
     u = q(
         c,
         """SELECT a.* FROM account a JOIN membership m ON m.account=a.id
@@ -89,7 +89,25 @@ def allowed(c, row):
     if row.document:
         access(c, u.id, row.document, edit=True)
     if row.model and not any(x["id"] == row.model for x in catalog(c, u)):
-        raise PermissionError()
+        # A change to the default reader is not a revocation. Older jobs lack
+        # the selection marker, so also consult explicit revocations.
+        if (
+            execution
+            or row.settings.get("selection") == "grant"
+            or (
+                "selection" not in row.settings
+                and q(
+                    c,
+                    """SELECT 1 FROM access_event WHERE org=:o AND action='revoke.models'
+            AND reference=:u AND reason=:m AND at>=:created LIMIT 1""",
+                    o=row.org,
+                    u=row.owner,
+                    m=row.model,
+                    created=row.created,
+                ).first()
+            )
+        ):
+            raise PermissionError()
     return u
 
 
@@ -124,7 +142,7 @@ def checked(c, u, key, reason=None, write=False):
         and u.role != "admin"
     ):
         raise PermissionError()
-    allowed(c, row)
+    allowed(c, row, execution=False)
     return row
 
 
@@ -161,7 +179,7 @@ def create(c, u, body, trace):
     if existing:
         if existing.fingerprint != fingerprint:
             raise ValueError("operation conflict")
-        allowed(c, existing)
+        allowed(c, existing, execution=False)
         return existing
     if body.priority > 1 and u.role != "admin":
         raise PermissionError()
@@ -219,7 +237,11 @@ def create(c, u, body, trace):
             ).one()
             if binding.format != "onnx" or any(not p.digest for p in pages):
                 raise ValueError("unavailable processing resource")
-            settings.update(model_version=entry["version"], model_digest=binding.digest)
+            settings.update(
+                model_version=entry["version"],
+                model_digest=binding.digest,
+                selection="default" if entry["preferred"] else "grant",
+            )
             legacy = put(
                 c,
                 t.job,
@@ -324,6 +346,11 @@ def brief(c, row):
 
 def details(c, row, after=0):
     out = brief(c, row)
+    try:
+        allowed(c, row)
+        out["executable"] = True
+    except PermissionError:
+        out["executable"] = False
     out["units"] = q(
         c,
         "SELECT id,number,page,state,generation,worker,heartbeat,lease_until,acquired,committed,digest,attempt,error FROM task_unit WHERE task=:k ORDER BY position",
@@ -364,7 +391,7 @@ def list_tasks(c, u, reason, term, kind, state, sort, desc, offset, limit):
     visible = []
     for row in rows:
         try:
-            allowed(c, row)
+            allowed(c, row, execution=False)
         except PermissionError:
             continue
         visible.append(brief(c, row))
