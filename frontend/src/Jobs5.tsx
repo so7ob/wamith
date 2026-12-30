@@ -60,6 +60,7 @@ type Job = {
   label: string
   state: string
   reason: string
+  failed: number
   done: number
   total: number
   priority: number
@@ -538,6 +539,49 @@ function Create({
     </dialog>
   )
 }
+function UnitSummary({ row }: { row: Detail }) {
+  const remaining = row.total - row.done
+  return (
+    <section className="jobSummary51" id="summary5" tabIndex={-1}>
+      <div className="stage51">
+        <b>التقدّم · {Math.floor((row.done * 100) / row.total)}٪</b>
+        <span>
+          {row.state === 'waiting'
+            ? 'بانتظار الإسناد'
+            : row.state === 'complete'
+              ? 'ثُبّتت النتائج'
+              : row.state === 'running'
+                ? 'تنفيذ الوحدات'
+                : states[row.state]}
+        </span>
+      </div>
+      {progress(row)}
+      <div className="numbers51">
+        <span>
+          المنجز <b>{row.done}</b>
+        </span>
+        <span>
+          المتبقي <b>{remaining}</b>
+        </span>
+        <span>
+          المتعثر <b>{row.failed}</b>
+        </span>
+      </div>
+      <small>
+        المتبقي يشمل المتعثر. النطاق الأصلي ·{' '}
+        <bdi>
+          {row.kind === 'training' ? row.total : row.settings.scope?.join('، ')}
+        </bdi>
+      </small>
+      {row.state === 'cancelled' && (
+        <p>
+          بقيت النتائج المثبّتة وعددها {row.done} في السجل. لا تُنفّذ الوحدات
+          الملغاة تلقائيًا.
+        </p>
+      )}
+    </section>
+  )
+}
 function Task({
   user,
   open,
@@ -572,6 +616,7 @@ function Task({
         notice +
         (attempt === 'unknown' ? '' : '&attempt=' + attempt)
       : '?'
+  const first = useRef(true)
   const cursor = useRef(0)
   useEffect(() => {
     let active = true,
@@ -582,6 +627,9 @@ function Task({
           path + query + '&after=' + cursor.current,
         )
         if (!active) return
+        if (first.current && x.state === 'complete')
+          select(x.units.find((v) => v.digest)?.id || '')
+        first.current = false
         cursor.current = x.events.at(-1)?.id ?? cursor.current
         set((prev) => ({
           ...x,
@@ -683,7 +731,7 @@ function Task({
                 data.settings.replaces.reason}
             </p>
           )}
-          <h2>{data.title || kinds[data.kind]}</h2>
+          <h2 className="taskName51">{data.title || kinds[data.kind]}</h2>
           <p data-reference={data.context.attempt || 'unknown'}>
             مرجع المتابعة ·{' '}
             {data.context.ordinal
@@ -701,18 +749,36 @@ function Task({
             <b>
               {kinds[data.kind]} · {data.label}
             </b>
-            <span>{reasons[data.reason] || data.reason}</span>
+            <span>
+              {data.state === 'failed' && data.reason === 'processing'
+                ? 'تعذّرت معالجة الوحدة. راجع المصدر أو أعد المحاولة.'
+                : reasons[data.reason] || data.reason}
+            </span>
           </div>
-          <div id="summary5" tabIndex={-1}>
-            {progress(data)}
-          </div>
+          <UnitSummary row={data} />
           <p>
-            معرّف الرحلة · <bdi>{data.journey}</bdi>
-          </p>
-          <p>
-            المحاولة الحالية {data.attempt} · العامل {data.worker || '—'} ·{' '}
+            {reason ? 'اطلاع إداري للقراءة فقط · ' : 'مكتبتي · '}المحاولة
+            الحالية {data.attempt} · العامل {data.worker || 'لم يُسند'} ·{' '}
             {data.settings.model_version}
           </p>
+          <details>
+            <summary>مرجع الرحلة ومعرّفات المتابعة</summary>
+            <p>
+              الرحلة · <bdi>{data.journey}</bdi>
+            </p>
+            <p>
+              المهمة · <bdi>{data.id}</bdi>
+            </p>
+            <button
+              onClick={() =>
+                navigator.clipboard
+                  .writeText(data.journey)
+                  .catch(() => say('تعذّر النسخ، حدّد المعرّف يدويًا'))
+              }
+            >
+              نسخ معرّف الرحلة
+            </button>
+          </details>
           <div className="tools4">
             {!reason && (
               <>
@@ -780,9 +846,14 @@ function Task({
               </>
             )}
             <button
-              onClick={() =>
+              onClick={() => {
+                select(
+                  data.units.find((x) => x.state === 'failed')?.id ||
+                    data.units[0]?.id ||
+                    '',
+                )
                 document.getElementById('units5')?.scrollIntoView()
-              }
+              }}
             >
               عرض الوحدات
             </button>
@@ -801,81 +872,96 @@ function Task({
           <h3 id="units5" tabIndex={-1}>
             {data.kind === 'read' ? 'تقدّم كل صفحة' : 'وحدات العمل'}
           </h3>
-          <div className="units5">
-            {data.units.map((v) => (
-              <button
-                key={v.id}
-                data-unit={v.id}
-                aria-pressed={selected === v.id}
-                onClick={() => select(v.id)}
-              >
-                {v.number} {badge(v.state)}
-              </button>
-            ))}
-          </div>
-          {unit && (
-            <article className="tile5" data-detail={unit.id}>
-              <h3>الوحدة {unit.number}</h3>
-              {badge(unit.state)} · الجيل {unit.generation} ·{' '}
-              {unit.worker || '—'}
-              <p>{unit.error && reasons[unit.error]}</p>
-              {unit.digest && (
-                <>
-                  <code>{unit.digest}</code>
-                  <div className="tools4">
-                    <a
-                      download={'result-' + unit.id + '.json'}
-                      href={'/api/v1/' + link}
-                    >
-                      تنزيل النتيجة JSON
-                    </a>
-                    {data.kind === 'export' && (
-                      <button
-                        onClick={() =>
-                          request<{ text: string }>(link)
-                            .then((v) =>
-                              showPreview({ id: unit.id, text: v.text }),
-                            )
-                            .catch((e) => say(message(e)))
-                        }
-                      >
-                        معاينة النص
-                      </button>
-                    )}
-                    {data.kind === 'export' && (
-                      <button
-                        onClick={() =>
-                          request<{ text: string }>(link)
-                            .then((v) => download('export.txt', v.text))
-                            .catch((e) => say(message(e)))
-                        }
-                      >
-                        تنزيل النص
-                      </button>
-                    )}
-                  </div>
-                </>
-              )}
-              {preview?.id === unit.id && (
-                <pre
-                  style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
-                  data-preview={unit.id}
-                >
-                  {preview.text}
-                </pre>
-              )}
-              {data.executable && !reason && unit.state === 'failed' && (
+          <div className={'pageMap51' + (unit ? ' picked51' : '')}>
+            <div className="units5" tabIndex={0} aria-label="خريطة الوحدات">
+              {data.units.map((v) => (
                 <button
-                  onClick={() =>
-                    act('retry?number=' + unit.number, 'إعادة المحاولة')
-                  }
+                  key={v.id}
+                  data-unit={v.id}
+                  aria-pressed={selected === v.id}
+                  onClick={() => select(v.id)}
                 >
-                  إعادة الفاشل فقط
+                  {v.number} {badge(v.state)}
                 </button>
-              )}
-            </article>
-          )}
-          <h3>المحاولات</h3>
+              ))}
+            </div>
+            {unit && (
+              <article className="tile5" data-detail={unit.id}>
+                <button
+                  className="closeTile51"
+                  onClick={() => {
+                    select('')
+                    document
+                      .querySelector<HTMLButtonElement>(
+                        '[data-unit="' + unit.id + '"]',
+                      )
+                      ?.focus()
+                  }}
+                >
+                  إغلاق
+                </button>
+                <h3>الوحدة {unit.number}</h3>
+                {badge(unit.state)} · الجيل {unit.generation} ·{' '}
+                {unit.worker || '—'}
+                <p>{unit.error && reasons[unit.error]}</p>
+                {unit.digest && (
+                  <>
+                    <code>{unit.digest}</code>
+                    <div className="tools4">
+                      <a
+                        download={'result-' + unit.id + '.json'}
+                        href={'/api/v1/' + link}
+                      >
+                        تنزيل النتيجة JSON
+                      </a>
+                      {data.kind === 'export' && (
+                        <button
+                          onClick={() =>
+                            request<{ text: string }>(link)
+                              .then((v) =>
+                                showPreview({ id: unit.id, text: v.text }),
+                              )
+                              .catch((e) => say(message(e)))
+                          }
+                        >
+                          معاينة النص
+                        </button>
+                      )}
+                      {data.kind === 'export' && (
+                        <button
+                          onClick={() =>
+                            request<{ text: string }>(link)
+                              .then((v) => download('export.txt', v.text))
+                              .catch((e) => say(message(e)))
+                          }
+                        >
+                          تنزيل النص
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+                {preview?.id === unit.id && (
+                  <pre
+                    style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+                    data-preview={unit.id}
+                  >
+                    {preview.text}
+                  </pre>
+                )}
+                {data.executable && !reason && unit.state === 'failed' && (
+                  <button
+                    onClick={() =>
+                      act('retry?number=' + unit.number, 'إعادة المحاولة')
+                    }
+                  >
+                    إعادة الفاشل فقط
+                  </button>
+                )}
+              </article>
+            )}
+          </div>
+          <h3 id="attempts51">المحاولات</h3>
           {data.attempts.map((a) => (
             <p key={a.id}>
               {a.ordinal} · {badge(a.state)} · {reasons[a.reason] || a.reason} ·{' '}
@@ -937,10 +1023,12 @@ export function Jobs({
     if (!create) remember()
     compose(false)
     choose(id)
+    if (!admin) window.history.replaceState(null, '', '/#jobs/' + id)
     frame()?.scrollTo(0, 0)
   }
   function back() {
     choose('')
+    if (!admin) window.history.replaceState(null, '', '/#jobs')
     restore.current = true
     refresh((v) => v + 1)
     requestAnimationFrame(() => {
@@ -968,10 +1056,23 @@ export function Jobs({
     ['jobs', 'center'].includes(page) && (!admin || !!reason) && !selected
   useEdges(page + selected + tab + reason)
   useEffect(() => {
-    for (const el of document.querySelectorAll<HTMLElement>(
-      '.jobsNav5 [aria-current]',
-    ))
-      el.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    function centerTabs() {
+      for (const el of document.querySelectorAll<HTMLElement>(
+        '.jobsNav5 [aria-current]',
+      )) {
+        const parent = el.parentElement!
+        const box = el.getBoundingClientRect(),
+          rail = parent.getBoundingClientRect()
+        if (box.left < rail.left + 14 || box.right > rail.right - 14)
+          parent.scrollBy({
+            left: box.left - rail.left + (box.width - rail.width) / 2,
+          })
+      }
+    }
+    centerTabs()
+    const observer = new ResizeObserver(centerTabs)
+    document.querySelectorAll('.jobsNav5').forEach((el) => observer.observe(el))
+    return () => observer.disconnect()
   }, [page, selected, tab, reason, !!data])
   useEffect(() => {
     if (!enabled) return
@@ -1008,6 +1109,11 @@ export function Jobs({
     patch({ offset: 0, top: 0, keys: [], ...x })
   }
   function switchTab(id: string) {
+    if (selected) {
+      choose('')
+      if (!admin) window.history.replaceState(null, '', '/#jobs')
+      frame()?.scrollTo(0, 0)
+    }
     if (id === tab && !offset) {
       refresh((v) => v + 1)
       return
@@ -1098,20 +1204,80 @@ export function Jobs({
   }
   return (
     <div className="jobs5">
-      {admin && (
-        <nav className="sub4 jobsNav5" aria-label="عمليات المعالجة">
-          {adminTabs.map(([id, title, Icon]) => (
-            <button
-              key={id}
-              aria-current={id === page ? 'page' : undefined}
-              onClick={() => go(id)}
-            >
-              <Icon size={17} />
-              {title}
-            </button>
-          ))}
-        </nav>
-      )}
+      <header className="fixed51" data-admin={admin}>
+        {admin && (
+          <nav className="sub4 jobsNav5" aria-label="عمليات المعالجة">
+            {adminTabs.map(([id, title, Icon]) => (
+              <button
+                key={id}
+                aria-current={id === page ? 'page' : undefined}
+                onClick={() => go(id)}
+              >
+                <Icon size={17} />
+                {title}
+              </button>
+            ))}
+          </nav>
+        )}
+        {['center', 'jobs'].includes(page) && (
+          <>
+            <div className="tools4 head5">
+              <h1>{admin ? 'مركز المهام' : 'مهامي'}</h1>
+              {selected && (
+                <small>{admin ? 'اطلاع إداري' : 'تفاصيل المهمة'}</small>
+              )}
+              {!admin && !selected && (
+                <button
+                  className="primary4"
+                  onClick={() => {
+                    remember()
+                    compose(true)
+                  }}
+                >
+                  <Plus size={17} />
+                  تحويل جديد
+                </button>
+              )}
+              {!selected && (
+                <button onClick={() => refresh((v) => v + 1)}>
+                  <RefreshCw size={16} />
+                  تحديث
+                </button>
+              )}
+              {!admin && !selected && (
+                <button
+                  onClick={() =>
+                    history
+                      ? archive(undefined)
+                      : request<NonNullable<typeof history>>('tasks/history')
+                          .then(archive)
+                          .catch((e) => say(message(e)))
+                  }
+                >
+                  <History size={17} />
+                  السجل السابق
+                </button>
+              )}
+            </div>
+            {(!admin || reason) && (
+              <nav className="sub4 jobsNav5" aria-label="حالات المهام">
+                {tabs.map(([k, v, Icon]) => (
+                  <button
+                    key={k}
+                    data-tab={k}
+                    aria-current={tab === k ? 'page' : undefined}
+                    onClick={() => switchTab(k)}
+                  >
+                    <Icon size={16} />
+                    {v}
+                    <small>{k ? (data?.counts[k] ?? '') : ''}</small>
+                  </button>
+                ))}
+              </nav>
+            )}
+          </>
+        )}
+      </header>
       {page === 'limits' ? (
         <Limits employee={employee} back={() => change('users')} />
       ) : page === 'logs' || page === 'servers' ? (
@@ -1125,44 +1291,15 @@ export function Jobs({
           key={selected}
           id={selected}
           reason={admin ? reason : ''}
-          back={employee === selected ? () => change('notices') : back}
+          back={
+            employee === selected && selected.includes('/')
+              ? () => change('notices')
+              : back
+          }
           library={(id) => change('books', id)}
         />
       ) : (
         <>
-          <div className="tools4 head5">
-            <h1>{admin ? 'مركز المهام' : 'مهامي'}</h1>
-            {!admin && (
-              <button
-                className="primary4"
-                onClick={() => {
-                  remember()
-                  compose(true)
-                }}
-              >
-                <Plus size={17} />
-                تحويل جديد
-              </button>
-            )}
-            <button onClick={() => refresh((v) => v + 1)}>
-              <RefreshCw size={16} />
-              تحديث
-            </button>
-            {!admin && (
-              <button
-                onClick={() =>
-                  history
-                    ? archive(undefined)
-                    : request<NonNullable<typeof history>>('tasks/history')
-                        .then(archive)
-                        .catch((e) => say(message(e)))
-                }
-              >
-                <History size={17} />
-                السجل السابق
-              </button>
-            )}
-          </div>
           {history && (
             <section className="surface">
               {history.map((h) => (
@@ -1200,22 +1337,8 @@ export function Jobs({
           )}
           {enabled && (
             <>
-              <nav className="sub4 jobsNav5" aria-label="حالات المهام">
-                {tabs.map(([k, v, Icon]) => (
-                  <button
-                    key={k}
-                    data-tab={k}
-                    aria-current={tab === k ? 'page' : undefined}
-                    onClick={() => switchTab(k)}
-                  >
-                    <Icon size={16} />
-                    {v}
-                    <small>{k ? (data?.counts[k] ?? '') : ''}</small>
-                  </button>
-                ))}
-              </nav>
-              <div className="surface">
-                <div className="tools4">
+              <div className="surface taskList51">
+                <div className="tools4 filters51">
                   <Search size={18} />
                   <input
                     type="search"
@@ -1224,18 +1347,6 @@ export function Jobs({
                     aria-label="بحث في المهام"
                     onChange={(e) => filter({ term: e.target.value })}
                   />
-                  <select
-                    aria-label="نوع المهمة"
-                    value={kind}
-                    onChange={(e) => filter({ kind: e.target.value })}
-                  >
-                    <option value="">كل الأنواع</option>
-                    {Object.entries(kinds).map(([id, title]) => (
-                      <option value={id} key={id}>
-                        {title}
-                      </option>
-                    ))}
-                  </select>
                   <button
                     disabled={!current.length}
                     onClick={() =>
@@ -1261,10 +1372,23 @@ export function Jobs({
                     </button>
                   )}
                 </div>
-                <details>
+                <details className="secondary51">
                   <summary>
-                    <Columns3 size={14} /> تخصيص الأعمدة
-                  </summary>
+                    <Columns3 size={14} /> تخصيص الأعمدة · المرشحات (
+                    {Number(!!kind) + hidden.length})
+                  </summary>{' '}
+                  <select
+                    aria-label="نوع المهمة"
+                    value={kind}
+                    onChange={(e) => filter({ kind: e.target.value })}
+                  >
+                    <option value="">كل الأنواع</option>
+                    {Object.entries(kinds).map(([id, title]) => (
+                      <option value={id} key={id}>
+                        {title}
+                      </option>
+                    ))}
+                  </select>
                   <div className="tools4">
                     {Object.keys(names)
                       .filter(
@@ -1372,7 +1496,9 @@ export function Jobs({
                                         className="sort5"
                                         onClick={() => open(row.id)}
                                       >
-                                        التفاصيل
+                                        {row.state === 'complete'
+                                          ? 'عرض النتيجة'
+                                          : 'التفاصيل'}
                                       </button>
                                     </>
                                   ) : k === 'progress' ? (
@@ -1381,7 +1507,46 @@ export function Jobs({
                                     <>
                                       {badge(row.state)}
                                       {row.state !== 'complete' && (
-                                        <small>{reasons[row.reason]}</small>
+                                        <small>
+                                          {reasons[row.reason] ||
+                                            states[row.state]}
+                                          {row.state === 'waiting'
+                                            ? ' · ' +
+                                              Math.max(
+                                                0,
+                                                Math.floor(
+                                                  (Date.now() -
+                                                    Date.parse(row.updated)) /
+                                                    1000,
+                                                ),
+                                              ) +
+                                              ' ث'
+                                            : ''}
+                                        </small>
+                                      )}
+                                      {row.state === 'partial' && (
+                                        <small>
+                                          تبقّى {row.total - row.done} · تعثّر{' '}
+                                          {row.failed}
+                                        </small>
+                                      )}
+                                      {row.state === 'cancelled' && (
+                                        <small>
+                                          حُفظت {row.done} من {row.total}
+                                        </small>
+                                      )}
+                                      {row.state === 'failed' && (
+                                        <small>
+                                          المحاولة {row.attempt} · راجع المصدر
+                                        </small>
+                                      )}
+                                      {row.state === 'complete' && (
+                                        <small>
+                                          {row.settings.model_version ||
+                                            textModes[
+                                              row.settings.text_source || ''
+                                            ]}
+                                        </small>
                                       )}
                                     </>
                                   ) : k === 'updated' ? (
