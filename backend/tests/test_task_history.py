@@ -11,7 +11,12 @@ from wamith_data.library import put
 from wamith_data.storage import initialize, digest
 
 
-def test_history_is_not_execution(c, users, tmp_path):
+def test_history_is_not_execution(c, users, tmp_path, monkeypatch):
+    from wamith_access.tasks import READERS
+
+    # Explicitly pin this test's synthetic reader, never a production resource.
+    for alias in ("v1", "baseline"):
+        monkeypatch.setitem(READERS, alias, digest(b"example"))
     org, owner, peer, _ = users
     store = initialize(tmp_path / "store")
     query(

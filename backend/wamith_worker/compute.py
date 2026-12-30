@@ -1,4 +1,4 @@
-import base64
+import base64, os, resource
 import hashlib
 import json
 from pathlib import Path
@@ -32,7 +32,8 @@ def compute(job, path, engines):
             engines[key] = Engine()
         engine = engines[key]
         raw = base64.b64decode(payload["image"], validate=True)
-        if digest(raw) != payload["digest"] or engine.pins["models/v1.onnx"] != key[1]:
+        name, pins = engine.resources(key[0])
+        if digest(raw) != payload["digest"] or pins[name] != key[1]:
             raise ValueError()
         raster = path / "page.png"
         raster.write_bytes(raw)
@@ -64,6 +65,7 @@ def compute(job, path, engines):
 
 def child(pipe):
     engines = {}
+    serial = 0
     while True:
         try:
             job, folder = pipe.recv()
@@ -71,8 +73,26 @@ def child(pipe):
             return
         try:
             path = Path(folder)
-            output = encode(compute(job, path, engines))
+            previous = next(iter(engines), None)
+            loads = engines[previous].loads if previous else 0
+            result = compute(job, path, engines)
+            info = {}
+            if job["kind"] == "read":
+                current = next(iter(engines.values()))
+                reused = previous in engines and loads == current.loads
+                serial += int(not reused)
+                info = dict(
+                    weight=result["page"]["reader"]["sha256"],
+                    image=result["page"]["source"]["sha256"],
+                    load_serial=serial,
+                    reused=reused,
+                    pid=os.getpid(),
+                    peak_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                )
+            if info:
+                del current
+            output = encode(result)
             (path / "output").write_bytes(output)
-            pipe.send((digest(output), sum(x.loads for x in engines.values())))
+            pipe.send((digest(output), sum(x.loads for x in engines.values()), info))
         except Exception:
-            pipe.send((None, 0))
+            pipe.send((None, 0, {}))

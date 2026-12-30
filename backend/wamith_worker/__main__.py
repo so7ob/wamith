@@ -70,7 +70,7 @@ def process(service, job, home, pipe, timeout):
                 note("timeout", job)
                 return False
             service.post("beat", lease)
-        checksum, loads = pipe.recv()
+        checksum, loads, info = pipe.recv()
         if not checksum:
             service.post("fail", dict(lease, code="processing"))
             note("failed", job)
@@ -78,7 +78,7 @@ def process(service, job, home, pipe, timeout):
         raw = (Path(folder) / "output").read_bytes()
         if digest(raw) != checksum:
             raise OSError()
-        note("computed", job, digest=checksum, loads=loads)
+        note("computed", job, digest=checksum, loads=loads, **info)
         body = dict(lease, output=json.loads(raw), digest=checksum)
         for i in range(3):
             try:
