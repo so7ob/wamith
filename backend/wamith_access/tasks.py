@@ -13,6 +13,14 @@ from .directory import Change
 from .roles import catalog
 from .routes import Reason
 
+# Reader profile digests are public metadata. The engine rechecks the actual files at load.
+READERS = {
+    "baseline": "4b365feb518204c465543c94174d839234c07d3f00444d1ed9b7d963ee3b65d5",
+    "v1": "4b365feb518204c465543c94174d839234c07d3f00444d1ed9b7d963ee3b65d5",
+    "v1-fp32": "97d5f73dc2abf55ffe306720f4d5681636b6cf784eaaa9c8582b12cb44904ca9",
+    "v1-int8": "37acb6288f5d557b0dbf16cbd864baa7aedd6cd10e630fbf8f4f2b5ce5b9f8a6",
+}
+
 Kind = Literal["read", "export", "integration", "training"]
 State = Literal[
     "waiting", "running", "held", "partial", "failed", "cancelled", "complete"
@@ -39,6 +47,10 @@ def canonical(value):
         ensure_ascii=False,
         allow_nan=False,
     )
+
+
+class UnsupportedReader(ValueError):
+    pass
 
 
 class Submit(Change):
@@ -355,8 +367,12 @@ def create(c, u, body, trace):
                 "SELECT a.digest,b.format FROM weight_binding b JOIN artifact a ON a.id=b.artifact WHERE b.model=:m",
                 m=model,
             ).one()
-            if binding.format != "onnx" or any(not p.digest for p in pages):
-                raise ValueError("unavailable processing resource")
+            if (
+                binding.format != "onnx"
+                or any(not p.digest for p in pages)
+                or READERS.get(entry["version"]) != binding.digest
+            ):
+                raise UnsupportedReader("unavailable processing resource")
             settings.update(
                 model_version=entry["version"],
                 model_digest=binding.digest,

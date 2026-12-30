@@ -94,6 +94,8 @@ async def request(r: Request, call_next):
             else 503
         )
         response = deny(r, status)
+        if isinstance(exc, tasks.UnsupportedReader):
+            response.headers["X-Wamith-Reason"] = "reader"
         try:
             with engine().begin() as c:
                 route = r.scope.get("route")

@@ -55,11 +55,28 @@ class Engine:
         self.signature = None
         self.loads = 0
 
+    variants = {
+        "v1-fp32": "97d5f73dc2abf55ffe306720f4d5681636b6cf784eaaa9c8582b12cb44904ca9",
+        "v1-int8": "37acb6288f5d557b0dbf16cbd864baa7aedd6cd10e630fbf8f4f2b5ce5b9f8a6",
+    }
+
+    def resources(self, name):
+        if name in {"baseline", "v1"}:
+            return "models/v1.onnx", self.pins
+        if name not in self.variants:
+            raise ResourcesError("معرّف القارئ غير معتمد لهذا العقد.")
+        path = "models/" + name + ".onnx"
+        return path, {
+            **{k: v for k, v in self.pins.items() if k != "models/v1.onnx"},
+            path: self.variants[name],
+        }
+
     def get(self, name, profile):
         from waraqa.book.convert import ModelPaths, load_models_from_paths
 
+        path, pins = self.resources(name)
         keys = [
-            "models/v1.onnx",
+            path,
             *(
                 "book/" + s + ".onnx"
                 for s in ("lines", "layout", "couplets", "english", "tables")
@@ -69,11 +86,12 @@ class Engine:
         try:
             stats = [p.stat() for p in paths]
             signature = (
+                path,
                 profile,
                 *((s.st_ino, s.st_mtime_ns, s.st_ctime_ns, s.st_size) for s in stats),
             )
             if self.signature != signature:
-                if any(digest(p) != self.pins[k] for p, k in zip(paths, keys)):
+                if any(digest(p) != pins[k] for p, k in zip(paths, keys)):
                     raise ResourcesError("بصمة أحد موارد القراءة غير مطابقة للمرجع.")
                 self.threads = min(
                     max(2, os.cpu_count() or 1), 4 if profile == "fast" else 6
@@ -101,8 +119,7 @@ class Engine:
     def recognize(
         self, source, *, model="baseline", profile="quality", mode="auto", select=None
     ):
-        if model not in {"baseline", "v1"}:
-            raise ResourcesError("معرّف القارئ غير معتمد لهذا العقد.")
+        path_key, pins = self.resources(model)
         if profile not in {"fast", "balanced", "quality"} or mode not in {
             "auto",
             "native",
@@ -143,10 +160,10 @@ class Engine:
                 reader = None
                 if method == "ocr":
                     reader = dict(
-                        id="v1",
+                        id=Path(path_key).stem,
                         version=self.models.reader.version,
-                        sha256=self.pins["models/v1.onnx"],
-                        resources=dict(self.pins),
+                        sha256=pins[path_key],
+                        resources=dict(pins),
                         threads=self.threads,
                     )
                 layout = _layout(path, ext, n, p, method)
