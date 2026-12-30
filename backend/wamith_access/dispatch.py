@@ -540,6 +540,7 @@ def register(api, actor):
         c = r.state.c
         user = actor(r)
         row = checked(c, user, str(key), write=True)
+        allowed(c, row)
         event(c, user.id, "task." + action, row.id, r.state.trace)
         n = restart_remaining(c, row, r.state.trace, action, number)
         return dict(id=row.id, remaining=n, attempt=row_for(c, row.id).attempt)
