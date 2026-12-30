@@ -558,6 +558,7 @@ type Notice = {
   task?: string
   kind: string
   attempt: number
+  attempt_id?: string
   at: string
   seen: boolean
 }
@@ -589,7 +590,14 @@ export function Notices({ open }: { open: (key: string) => void }) {
       for (let i = 0; i < ids.length; i += 500)
         await request('notices/read', { ids: ids.slice(i, i + 500) })
       set(rows.map((n) => (ids.includes(n.id) ? { ...n, seen: true } : n)))
-      if (jump && items[0].task) open(items[0].task)
+      if (jump && items[0].task)
+        open(
+          items[0].task +
+            '/' +
+            items[0].id +
+            '/' +
+            (items[0].attempt_id || 'unknown'),
+        )
       else if (jump) document.querySelector('#usage5')?.scrollIntoView()
     } catch (e) {
       tell(message(e))
@@ -607,13 +615,22 @@ export function Notices({ open }: { open: (key: string) => void }) {
         </div>
         {!rows.length && <p>لا إشعارات حاليًا</p>}
         {rows.map((n) => (
-          <div className="person4" key={n.id}>
+          <div className="person4" data-notice={n.id} key={n.id}>
             <button onClick={() => mark([n], true)}>
               <Bell size={16} />
               {labels[n.kind]}
               {n.task ? ' · ' + n.task.slice(0, 8) : ''}
             </button>
-            <time>{time(n.at)}</time>
+            <time>
+              {time(n.at)}
+              {n.task && (
+                <small>
+                  {n.attempt_id
+                    ? 'المحاولة ' + n.attempt + ' · ' + n.attempt_id.slice(0, 8)
+                    : 'محاولة غير محددة'}
+                </small>
+              )}
+            </time>
             <span>{n.seen ? 'مقروء' : 'جديد'}</span>
           </div>
         ))}

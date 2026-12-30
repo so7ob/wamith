@@ -332,8 +332,12 @@ function Workspace({
     if (guard.current) guard.current(next)
     else next()
   }
+  const target =
+    /^#jobs\/([a-f0-9-]{36}\/[0-9]+\/(?:[a-f0-9-]{36}|unknown))$/.exec(
+      location.hash,
+    )
   const [page, go] = useState(
-    location.hash.startsWith('#book/') ? 'books' : 'account',
+    target ? 'jobs' : location.hash.startsWith('#book/') ? 'books' : 'account',
   )
   useEdges(page)
   const [filters, filter] = useState<{
@@ -341,7 +345,7 @@ function Workspace({
     role: string
     top?: number
   }>({ term: '', role: '' })
-  const [employee, select] = useState('')
+  const [employee, select] = useState(target?.[1] || '')
   const admin = user.role === 'admin'
   const inPeople = admin && sections.some(([k]) => k === page)
   const memory: Memory = useRef({})
@@ -354,7 +358,9 @@ function Workspace({
         '',
         key === 'books' && member
           ? '/#book/' + encodeURIComponent(member)
-          : '/',
+          : key === 'jobs' && member
+            ? '/#jobs/' + member
+            : '/',
       )
       returnTo(page === 'jobs' && key === 'books' && !!member)
       select(member)
