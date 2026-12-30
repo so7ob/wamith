@@ -8,11 +8,15 @@ import httpx, jwt, ldap3
 from ldap3.utils.conv import escape_filter_chars
 from ldap3.utils.dn import escape_rdn
 
-ORIGIN = "https://127.0.0.1:8543"
+APP_HOST = os.getenv("WAMITH_HOST", "127.0.0.1")
+APP_PORT = int(os.getenv("WAMITH_PORT", "8543"))
+AUTHORITY = os.getenv("WAMITH_AUTHORITY", f"{APP_HOST}:{APP_PORT}")
+ORIGIN = "https://" + AUTHORITY
 CALLBACK = ORIGIN + "/api/v1/callback"
 ISSUER = "https://localhost:8544/realms/wamith"
 BASE = ISSUER + "/protocol/openid-connect/"
-LDAP = "ldaps://localhost:8636"
+LDAP_PORT = int(os.getenv("WAMITH_LDAP_PORT", "8636"))
+LDAP = f"ldaps://localhost:{LDAP_PORT}"
 ISSUERS = {"LDAP": LDAP, "Keycloak": ISSUER}
 
 
@@ -45,7 +49,7 @@ def directory(login=None, password=None, broken=False):
     )
     server = ldap3.Server(
         "localhost",
-        port=8637 if broken else 8636,
+        port=LDAP_PORT + 1 if broken else LDAP_PORT,
         use_ssl=True,
         tls=tls,
         get_info=ldap3.NONE,

@@ -1,6 +1,6 @@
 """Same-origin connected application. No sample or legacy authentication fallback."""
 
-import secrets, os
+import secrets, os, json, time
 from pathlib import Path
 from typing import Literal
 from fastapi import FastAPI, Request, Response, APIRouter
@@ -66,7 +66,7 @@ async def request(r: Request, call_next):
     r.state.actor = None
     try:
         if (
-            r.headers.get("host") != "127.0.0.1:8543"
+            r.headers.get("host") != p.AUTHORITY
             or r.url.scheme != "https"
             or (
                 r.method != "GET"
@@ -116,6 +116,19 @@ async def request(r: Request, call_next):
                 )
         except Exception:
             response = deny(r, 503)
+    if os.getenv("WAMITH_INSTANCE") and r.url.path.startswith("/api/v1/work/"):
+        route = getattr(r.scope.get("route"), "name", "unknown")
+        print(
+            json.dumps(
+                dict(
+                    event=route,
+                    at=time.time(),
+                    trace=r.state.trace,
+                    state=response.status_code,
+                )
+            ),
+            flush=True,
+        )
     response.headers.update(
         {
             "Cache-Control": "no-store, private",

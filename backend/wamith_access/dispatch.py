@@ -523,6 +523,9 @@ def register(api, actor):
     def worker(r, action):
         c = r.state.c
         name, queues = identity(r)
+        from .health import observe
+
+        observe(r, name)
         org = setting(c).org
         event(c, None, "task.worker." + action, name, r.state.trace)
         q(

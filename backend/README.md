@@ -170,3 +170,42 @@ server checks ownership, version, page, attempt and digest. A later edit
 does not move the pinned selection. TXT preserves text as UTF-8 without a
 BOM and joins pages in requested order with LF, form feed, LF. Local
 integration preserves the ordered pages and the integration journey.
+
+### One-host review supervisor (Linux)
+
+Use a private, operator-owned directory outside the checkout. Set
+`WAMITH_RUN` to its absolute path. Provision a disposable socket-only
+PostgreSQL lab, synthetic directory, local certificates and connected UI
+first. Set up separate Python environments for the application and the
+worker with its licensed local reader resources. Keep the model tree
+read-only to workers. Use private per-slot homes with a scoped `NAME.auth`
+file (mode 0600) and a trusted `ca.crt`. Keep only token hashes and
+authorized queues in the existing server registry.
+
+Create a private `lab.json` in that directory. Its keys are `version`
+(source commit), `ca` (trusted CA path), `app`, `processing`, and `slots`.
+Both services need `python`, `home` and `env`. Use absolute paths.
+The application environment contains PYTHONPATH (backend), WAMITH_UI,
+WAMITH_PRIVATE, WAMITH_STORAGE and WAMITH_LAB. The processing environment
+contains only PYTHONPATH (worker package parent) and WAMITH_MODELS.
+Optional settings include WAMITH_PORT, WAMITH_LDAP_PORT, WAMITH_WORK_HOST,
+WAMITH_WORK_PORT, WAMITH_WORK_CA and WAMITH_AUTHORITY (host and port).
+Default HTTPS uses 127.0.0.1 on port 8543. The supervisor binds only to
+loopback. A separately deployed service must configure the destination,
+certificate name, internal listener and trusted origin together.
+
+Each key in `slots` is a registered worker name with `queues` and `home`.
+Optional `cores`, `memory_mib`, `nice` and `uid` constrain each slot. A
+privileged operator can launch slots with separate nonzero numeric UIDs
+and no supplementary groups. Keep homes, runtimes and trust roots out of
+untrusted write paths. Use a separate capped slot for training.
+
+Run `bash scripts/wamith-lab.sh init` to validate the provisioned runtimes,
+then use `start`, `status`, `ready`, `logs`, `restart` or `stop` with
+`app`, `processing` or `all`. Use `pause NAME` and `resume NAME` for a slot.
+Readiness checks database-backed HTTPS and recent authorized exchanges.
+The supervisor records service identity and process start ticks, and
+refuses foreign process groups. This volatile single-process telemetry
+reports cumulative CPU seconds and sampled RSS (shared pages can overlap).
+A missing sample is unknown. Freshness expires after 15 seconds. Never
+install this review profile as a public service.
