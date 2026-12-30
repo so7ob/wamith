@@ -138,9 +138,11 @@ def register(api, actor):
     def health(r: Request):
         """Administrative view. Worker health reflects actual heartbeat age."""
         c, u = context(r, "health", True)
+        from .health import snapshot
+
         slots = q(
             c,
-            """SELECT name,seen,queues,seen>clock_timestamp()-interval '15 seconds' AS responding,
+            """SELECT name,seen,queues,(SELECT max(e.at) FROM task_event e JOIN task t ON t.id=e.task WHERE e.worker=name AND e.code='published' AND t.org=:o) AS last_success,seen>clock_timestamp()-interval '15 seconds' AS responding,
     (SELECT count(*) FROM task_unit n WHERE n.worker=name AND n.state='leased' AND n.lease_until>clock_timestamp()) AS busy
     FROM processor WHERE org=:o ORDER BY name""",
             o=u.org,
@@ -154,6 +156,7 @@ def register(api, actor):
             application="FastAPI",
             database="PostgreSQL",
             workers=slots,
+            services=snapshot(slots),
             counts=jobs,
             cpu=os.cpu_count(),
             free=shutil.disk_usage(os.environ["WAMITH_STORAGE"]).free,

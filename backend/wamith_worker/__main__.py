@@ -12,6 +12,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from .metrics import sample
 from .compute import child, digest, encode
 
 
@@ -33,12 +34,21 @@ class Refused(Exception):
 
 class Service:
     def __init__(self, home, name):
-        self.tls = ssl.create_default_context(cafile=str(home / "ca.crt"))
+        self.home = home
+        self.engine_pid = None
+        self.host = os.getenv("WAMITH_WORK_HOST", "127.0.0.1")
+        self.port = int(os.getenv("WAMITH_WORK_PORT", "8543"))
+        self.instance = os.getenv("WAMITH_INSTANCE", os.urandom(16).hex())
+        self.started = float(os.getenv("WAMITH_STARTED", str(time.time())))
+        self.tls = ssl.create_default_context(
+            cafile=os.getenv("WAMITH_WORK_CA", str(home / "ca.crt"))
+        )
         file = home / (name + ".auth")
         if file.is_symlink() or file.stat().st_mode & 0o077:
             raise PermissionError()
         self.headers = {
-            "origin": "https://127.0.0.1:8543",
+            "origin": "https://"
+            + os.getenv("WAMITH_AUTHORITY", f"{self.host}:{self.port}"),
             "content-type": "application/json",
             "x-wamith": "1",
             "x-worker": name,
@@ -46,7 +56,15 @@ class Service:
         }
 
     def post(self, action, body):
-        h = http.client.HTTPSConnection("127.0.0.1", 8543, context=self.tls, timeout=8)
+        self.headers["host"] = self.headers["origin"][8:]
+        self.headers["x-wamith-sample"] = json.dumps(
+            dict(
+                **sample(self.engine_pid), instance=self.instance, started=self.started
+            )
+        )
+        h = http.client.HTTPSConnection(
+            self.host, self.port, context=self.tls, timeout=8
+        )
         try:
             h.request("POST", "/api/v1/work/" + action, encode(body), self.headers)
             r = h.getresponse()
@@ -54,7 +72,9 @@ class Service:
                 raise OSError()
             if r.status != 200:
                 raise Refused()
-            return json.loads(r.read()), r.getheader("x-trace")
+            value = json.loads(r.read())
+            (self.home / "connected").touch()
+            return value, r.getheader("x-trace")
         finally:
             h.close()
 
@@ -107,6 +127,7 @@ def run(args):
             pipe, remote = ctx.Pipe()
             child_process = ctx.Process(target=child, args=(remote,), daemon=True)
             child_process.start()
+            svc.engine_pid = child_process.pid
             remote.close()
             try:
                 while not args.limit or count < args.limit:

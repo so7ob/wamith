@@ -4,6 +4,9 @@ import json, os, uuid, secrets, subprocess
 from pathlib import Path
 
 
+from .providers import CALLBACK
+
+
 def generate(only=None):
     os.umask(0o077)
     root = Path(os.environ["WAMITH_PRIVATE"]).resolve()
@@ -188,7 +191,7 @@ access to * by dn.exact="cn=monitor,{directory}" read by self read by users sear
                 publicClient=True,
                 directAccessGrantsEnabled=False,
                 standardFlowEnabled=True,
-                redirectUris=["https://127.0.0.1:8543/api/v1/callback"],
+                redirectUris=[CALLBACK],
                 attributes={"pkce.code.challenge.method": "S256"},
             ),
             dict(
