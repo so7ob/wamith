@@ -156,3 +156,17 @@ For each processing slot provision an independent random service credential thro
 On the processing host, copy only the wamith_worker package, install the Wamith engine in a separate environment and mount the verified OCR resources read-only through WAMITH_MODELS. Provide a private absolute slot directory (0700) containing the application ca.crt and a 0600 file named SLOT.auth for the provisioned name. Use a host-key-verified, loopback-only application tunnel such as `ssh -NT -o ExitOnForwardFailure=yes -o StrictHostKeyChecking=yes -L 127.0.0.1:8543:127.0.0.1:8543 APPLICATION` with a restricted forwarding identity. Keep TLS hostname verification enabled. No database, directory provider or filesystem share is needed on this host.
 
 Run `python -m wamith_worker --name SLOT --home SLOT_DIRECTORY` from the parent of the package. Each slot is single-flight. Set a bounded compute timeout with --timeout in seconds. Use a separate slot for training. The training adapter exercises checkpointed linear calibration on synthetic examples. It does not train OCR weights. Integration generates a local versioned result without contacting an external consumer. Stop the worker process group before stopping the tunnel. Keep prior database and object snapshots together for rollback.
+
+### Text provenance
+
+For export and local integration, omit `text_source` for the existing behavior
+(latest saved revision per page at submission, falling back to the stored
+first reading if no revision exists). Explicit `original` uses only that
+first reading. Use `revision` with `revisions` mapping every requested page
+number to its saved ID, or `ocr` with the originating read job in
+`source_task`. List choices via `GET /api/v1/tasks/text-sources/{document}`.
+A partial result requires a scope containing only committed pages. The
+server checks ownership, version, page, attempt and digest. A later edit
+does not move the pinned selection. TXT preserves text as UTF-8 without a
+BOM and joins pages in requested order with LF, form feed, LF. Local
+integration preserves the ordered pages and the integration journey.

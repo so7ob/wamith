@@ -69,6 +69,9 @@ type Job = {
   created: string
   journey: string
   settings: {
+    text_source?: string
+    source_task?: string
+    sources?: { number: number; revision?: string; unit?: string }[]
     profile?: string
     replaces?: { task: string; attempt: string; reason: string }
     model_version?: string
@@ -167,7 +170,18 @@ function progress(row: Job) {
 function badge(state: string) {
   return <span className={'badge5 ' + state}>{states[state] || state}</span>
 }
+type TextSources = {
+  tasks: { id: string; pages: number[]; state: string; created: string }[]
+  versions: { number: number; id?: string; saved_at?: string }[]
+}
+const textModes: Record<string, string> = {
+  legacy: 'آخر نسخة محفوظة عند الطلب أو القراءة الأولى',
+  original: 'القراءة الأولى فقط',
+  ocr: 'نتيجة مهمة قراءة محددة',
+  revision: 'نسخة محفوظة لكل صفحة',
+}
 function Create({
+  reading,
   failed,
   user,
   open,
@@ -175,6 +189,7 @@ function Create({
 }: {
   user: User
   open: (id: string) => void
+  reading?: Detail
   failed?: Detail
   close: () => void
 }) {
@@ -185,7 +200,46 @@ function Create({
   const [models, list] = useState<
     { id: string; name: string; version: string; preferred: boolean }[]
   >([])
-  const [kind, pick] = useState(failed?.kind || 'read')
+  const [kind, pick] = useState(reading ? 'export' : failed?.kind || 'read')
+  const [book, chooseBook] = useState(reading?.document || '')
+  const [mode, chooseMode] = useState(reading ? 'ocr' : 'legacy')
+  const [selectedRead, chooseRead] = useState(reading?.id || '')
+  const [sources, setSources] = useState<TextSources>()
+  const [scope, typeScope] = useState(
+    reading
+      ? reading.units
+          .filter((v) => v.digest)
+          .map((v) => v.number)
+          .join(',')
+      : failed?.settings.scope?.join(',') || '',
+  )
+  const textJob = kind === 'export' || kind === 'integration'
+  useEffect(() => {
+    setSources(undefined)
+    if (!textJob || !book || !['ocr', 'revision'].includes(mode)) return
+    let active = true
+    request<TextSources>('tasks/text-sources/' + encodeURIComponent(book))
+      .then((v) => {
+        if (active) setSources(v)
+      })
+      .catch((e) => {
+        if (active) say(message(e))
+      })
+    return () => {
+      active = false
+    }
+  }, [book, textJob, mode])
+  const numbers = scope.trim()
+    ? Array.from(
+        new Set(
+          scope
+            .trim()
+            .split(/[,،\s]+/)
+            .map(Number),
+        ),
+      )
+    : Array.from(new Set(sources?.versions.map((v) => v.number)))
+  const committed = sources?.tasks.find((t) => t.id === selectedRead)
   const [error, say] = useState('')
   const [busy, wait] = useState(false)
   const intent = useRef({ signature: '', key: '' })
@@ -233,7 +287,27 @@ function Create({
             (!source?.version || pages.some((n) => n > (source.pages || 0)))
           )
             return say('راجع نطاق الصفحات للمصدر المختار')
+          if (
+            textJob &&
+            mode === 'ocr' &&
+            (!committed || numbers.some((n) => !committed.pages.includes(n)))
+          )
+            return say('حدّد الصفحات المكتملة فقط في المهمة المختارة')
           const payload = {
+            ...(textJob
+              ? {
+                  text_source: mode,
+                  ...(mode === 'ocr'
+                    ? { source_task: selectedRead }
+                    : mode === 'revision'
+                      ? {
+                          revisions: Object.fromEntries(
+                            numbers.map((n) => [n, f.get('version-' + n)]),
+                          ),
+                        }
+                      : {}),
+                }
+              : {}),
             ...(failed
               ? {
                   replaces: failed.id,
@@ -298,7 +372,15 @@ function Create({
           <>
             <label>
               المستند
-              <select name="document" required>
+              <select
+                name="document"
+                required
+                value={book}
+                onChange={(e) => {
+                  chooseBook(e.target.value)
+                  chooseRead('')
+                }}
+              >
                 <option value="">اختر مستندًا</option>
                 {books.map((x) => (
                   <option key={x.id} value={x.id}>
@@ -314,11 +396,81 @@ function Create({
               <input
                 dir="ltr"
                 name="scope"
-                defaultValue={failed?.settings.scope?.join(',')}
+                value={scope}
+                onChange={(e) => typeScope(e.target.value)}
                 placeholder="1, 3, 7"
               />
             </label>
             <small>اتركه فارغًا لكل الصفحات المتاحة.</small>
+            {textJob && (
+              <>
+                <label>
+                  مصدر النص
+                  <select
+                    name="text_source"
+                    value={mode}
+                    onChange={(e) => chooseMode(e.target.value)}
+                  >
+                    {Object.entries(textModes).map(([k, v]) => (
+                      <option key={k} value={k}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {mode === 'ocr' && sources && (
+                  <>
+                    <label>
+                      مهمة القراءة
+                      <select
+                        required
+                        name="source_task"
+                        value={selectedRead}
+                        onChange={(e) => chooseRead(e.target.value)}
+                      >
+                        <option value="">
+                          اختر مهمة مكتملة الصفحات المطلوبة
+                        </option>
+                        {sources.tasks.map((v) => (
+                          <option key={v.id} value={v.id}>
+                            {time(v.created)} · {v.id.slice(0, 8)} ·{' '}
+                            {states[v.state]} · {v.pages.length} صفحة
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                    {committed && (
+                      <small>
+                        الصفحات المثبّتة ·{' '}
+                        <bdi>{committed.pages.join(', ')}</bdi>
+                      </small>
+                    )}
+                    {!sources.tasks.length && (
+                      <p>لا توجد نتائج قراءة متاحة لهذا المستند.</p>
+                    )}
+                  </>
+                )}
+                {mode === 'revision' &&
+                  sources &&
+                  numbers.map((n) => (
+                    <label key={n}>
+                      نسخة الصفحة {n}
+                      <select required name={'version-' + n}>
+                        <option value="">اختر نسخة محفوظة</option>
+                        {sources.versions
+                          .filter((v) => v.number === n && v.id)
+                          .map((v) => (
+                            <option key={v.id} value={v.id}>
+                              {v.saved_at ? time(v.saved_at) : 'نسخة سابقة'} ·{' '}
+                              {v.id?.slice(0, 8)}
+                            </option>
+                          ))}
+                      </select>
+                    </label>
+                  ))}
+                <small>يُثبّت الاختيار عند الإرسال. المسودات غير مشمولة.</small>
+              </>
+            )}
           </>
         ) : (
           <>
@@ -370,7 +522,11 @@ function Create({
         <div className="tools4">
           <button
             className="primary4"
-            disabled={busy || (!!failed && !books.length)}
+            disabled={
+              busy ||
+              (textJob && ['ocr', 'revision'].includes(mode) && !sources) ||
+              (!!failed && !books.length)
+            }
           >
             {failed ? 'تأكيد المصدر الجديد' : 'إرسال المهمة'}
           </button>
@@ -397,6 +553,8 @@ function Task({
   open: (id: string) => void
   library: (id: string) => void
 }) {
+  const [reading, composeText] = useState<Detail>()
+  const [preview, showPreview] = useState<{ id: string; text: string }>()
   const [replacement, replace] = useState<Detail>()
   const sourceButton = useRef<HTMLButtonElement>(null)
   const [data, set] = useState<Detail>()
@@ -484,6 +642,29 @@ function Task({
       {!data && !error && <p role="status">جارٍ تحميل المهمة…</p>}
       {data && (
         <>
+          {reading && (
+            <Create
+              reading={reading}
+              user={user}
+              open={open}
+              close={() => composeText(undefined)}
+            />
+          )}
+          {['integration', 'export'].includes(data.kind) && (
+            <p>
+              مصدر النص · {textModes[data.settings.text_source || 'legacy']}{' '}
+              <bdi>{data.settings.source_task}</bdi> · الصفحات{' '}
+              <bdi>{data.settings.scope?.join(', ')}</bdi>
+              {data.settings.sources
+                ?.filter((x) => x.revision)
+                .map((x) => (
+                  <small key={x.number}>
+                    {' '}
+                    · {x.number} / {x.revision}
+                  </small>
+                ))}
+            </p>
+          )}
           {replacement && (
             <Create
               failed={replacement}
@@ -569,6 +750,11 @@ function Task({
                       إعادة اختيار المصدر
                     </button>
                   )}
+                {data.kind === 'read' && data.done > 0 && (
+                  <button onClick={() => composeText(data)}>
+                    تصدير هذه القراءة
+                  </button>
+                )}
                 {data.document && (
                   <button onClick={() => library(data.document!)}>
                     فتح في مكتبتي
@@ -647,6 +833,19 @@ function Task({
                       <button
                         onClick={() =>
                           request<{ text: string }>(link)
+                            .then((v) =>
+                              showPreview({ id: unit.id, text: v.text }),
+                            )
+                            .catch((e) => say(message(e)))
+                        }
+                      >
+                        معاينة النص
+                      </button>
+                    )}
+                    {data.kind === 'export' && (
+                      <button
+                        onClick={() =>
+                          request<{ text: string }>(link)
                             .then((v) => download('export.txt', v.text))
                             .catch((e) => say(message(e)))
                         }
@@ -656,6 +855,14 @@ function Task({
                     )}
                   </div>
                 </>
+              )}
+              {preview?.id === unit.id && (
+                <pre
+                  style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}
+                  data-preview={unit.id}
+                >
+                  {preview.text}
+                </pre>
               )}
               {data.executable && !reason && unit.state === 'failed' && (
                 <button

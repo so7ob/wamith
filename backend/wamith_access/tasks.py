@@ -42,6 +42,9 @@ def canonical(value):
 
 
 class Submit(Change):
+    text_source: Literal["legacy", "original", "revision", "ocr"] | None = None
+    source_task: UUID | None = None
+    revisions: dict[str, str] | None = Field(default=None, max_length=500)
     replaces: UUID | None = None
     failed_attempt: UUID | None = None
     source_version: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
@@ -56,6 +59,12 @@ class Submit(Change):
 
     @model_validator(mode="after")
     def scope(self):
+        if (
+            (self.text_source and self.kind not in ("export", "integration"))
+            or (self.text_source == "ocr") != (self.source_task is not None)
+            or (self.text_source == "revision") != (self.revisions is not None)
+        ):
+            raise ValueError("text source")
         link = (self.replaces, self.failed_attempt, self.source_version)
         if any(link) and (not all(link) or self.kind == "training"):
             raise ValueError("incomplete source replacement")
@@ -98,7 +107,7 @@ def allowed(c, row, *, execution=True):
         # A change to the default reader is not a revocation. Older jobs lack
         # the selection marker, so also consult explicit revocations.
         if (
-            execution
+            (execution and row.kind == "read")
             or row.settings.get("selection") == "grant"
             or (
                 "selection" not in row.settings
@@ -182,12 +191,86 @@ def failure(c, u, key, *, locked=False):
     return row
 
 
+def pin_text(c, u, body, pages, settings):
+    mode = body.text_source or "legacy"
+    settings["text_source"] = mode
+    model = None
+    units = {}
+    if mode == "ocr":
+        prior = checked(c, u, str(body.source_task))
+        if (
+            prior.owner != u.id
+            or prior.document != body.document
+            or prior.kind != "read"
+        ):
+            raise PermissionError()
+        if prior.settings["document_version"] != settings["document_version"]:
+            raise ValueError("document version")
+        model = prior.model
+        settings.update(
+            source_task=prior.id,
+            source_journey=prior.journey,
+            model_digest=prior.settings["model_digest"],
+            model_version=prior.settings["model_version"],
+        )
+        if "selection" in prior.settings:
+            settings["selection"] = prior.settings["selection"]
+        units = {
+            x.page: x
+            for x in q(
+                c,
+                "SELECT * FROM task_unit WHERE task=:k AND state='complete'",
+                k=prior.id,
+            )
+        }
+    if mode == "revision" and set(body.revisions) != {str(x.number) for x in pages}:
+        raise ValueError("select each page revision")
+    pinned = []
+    for p in pages:
+        ref = dict(id=p.id, number=p.number, revision=None)
+        if mode == "ocr":
+            v = units.get(p.id)
+            if (
+                not v
+                or v.number != p.number
+                or not v.digest
+                or v.seed["digest"] != p.digest
+            ):
+                raise ValueError("unavailable page result")
+            ref.update(unit=v.id, digest=v.digest, attempt=v.attempt, image=p.digest)
+        elif mode == "revision":
+            ref["revision"] = body.revisions[str(p.number)]
+            if (
+                not ref["revision"]
+                or not q(
+                    c,
+                    "SELECT 1 FROM revision WHERE document=:d AND page=:p AND id=:i",
+                    d=body.document,
+                    p=p.id,
+                    i=ref["revision"],
+                ).first()
+            ):
+                raise ValueError("revision does not belong to page")
+        elif mode == "legacy":
+            ref["revision"] = p.revision
+        pinned.append(ref)
+    settings["sources"] = pinned
+    return model, pinned
+
+
 def create(c, u, body, trace):
     operation = str(body.operation)
     lock(c, "task/" + u.id + "/" + operation)
     request = body.model_dump(mode="json")
     # Keep the original operation fingerprint when no extension was requested.
-    for field in ("replaces", "failed_attempt", "source_version"):
+    for field in (
+        "text_source",
+        "source_task",
+        "revisions",
+        "replaces",
+        "failed_attempt",
+        "source_version",
+    ):
         if request[field] is None:
             del request[field]
     fingerprint = sha(canonical(request))
@@ -293,18 +376,8 @@ def create(c, u, body, trace):
                 (p.number, p.id, dict(source=p.image, digest=p.digest)) for p in pages
             ]
         else:
-            work = [
-                (
-                    1,
-                    None,
-                    dict(
-                        pages=[
-                            dict(id=p.id, number=p.number, revision=p.revision)
-                            for p in pages
-                        ]
-                    ),
-                )
-            ]
+            model, pinned = pin_text(c, u, body, pages, settings)
+            work = [(1, None, dict(pages=pinned))]
     settings["digest"] = sha(canonical(settings))
     q(
         c,
@@ -568,6 +641,39 @@ def register(api, actor):
         return [
             brief(c, checked(c, u, key, body.reason)) for key in dict.fromkeys(body.ids)
         ]
+
+    @api.get("/tasks/text-sources/{document}")
+    def text_sources(r: Request, document: str):
+        """Authorized committed units and saved revisions only. Drafts are never sources."""
+        c, u = context(r, "text-sources", document)
+        doc = access(c, u.id, document, edit=True)
+        tasks = []
+        for row in q(
+            c,
+            """SELECT t.*,array_agg(n.number ORDER BY n.position) AS numbers FROM task t
+        JOIN task_unit n ON n.task=t.id AND n.state='complete'
+        JOIN artifact a ON a.id=:source AND a.digest=t.settings->>'document_version'
+        WHERE t.owner=:a AND t.org=:o AND t.document=:d AND t.kind='read'
+        GROUP BY t.id ORDER BY t.created DESC,t.id""",
+            source=doc.original,
+            a=u.id,
+            o=u.org,
+            d=doc.id,
+        ):
+            try:
+                allowed(c, row, execution=False)
+            except PermissionError:
+                continue
+            tasks.append(
+                dict(id=row.id, pages=row.numbers, state=row.state, created=row.created)
+            )
+        versions = q(
+            c,
+            """SELECT p.number,v.id,v.saved_at FROM page p LEFT JOIN revision v ON v.page=p.id AND v.document=p.document
+            WHERE p.document=:d ORDER BY p.number,v.saved_at DESC NULLS LAST,v.id""",
+            d=doc.id,
+        ).all()
+        return dict(tasks=tasks, versions=versions)
 
     @api.get("/tasks/{key}/sources")
     def alternatives(r: Request, key: UUID):
