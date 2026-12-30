@@ -108,6 +108,33 @@ def stop(c, row, trace):
 
 
 def text_input(c, row, page):
+    if row.settings.get("text_source") == "ocr":
+        unit = q(
+            c,
+            """SELECT n.* FROM task_unit n JOIN task t ON n.task=t.id
+        WHERE t.id=:k AND t.document=:d AND t.org=:o AND t.owner=:a AND t.kind='read'
+        AND t.settings->>'document_version'=:version AND n.state='complete' AND n.page=:p
+        AND n.id=:i AND n.digest=:h AND n.number=:n AND n.attempt=:attempt""",
+            k=row.settings["source_task"],
+            d=row.document,
+            o=row.org,
+            a=row.owner,
+            version=row.settings["document_version"],
+            p=page["id"],
+            i=page["unit"],
+            h=page["digest"],
+            n=page["number"],
+            attempt=page["attempt"],
+        ).first()
+        if not unit:
+            raise ValueError("missing committed source")
+        v = json.loads(result_file(c, row, unit))["page"]
+        if (
+            v["source"]["sha256"] != page["image"]
+            or v["reader"]["sha256"] != row.settings["model_digest"]
+        ):
+            raise ValueError("source mismatch")
+        return v["text"]
     if page["revision"]:
         record = q(
             c,
@@ -123,16 +150,16 @@ def text_input(c, row, page):
                 raise ValueError("order")
             return "\n".join(lines[i] for i in order)
         return record.body["text"]
-    return "\n".join(
-        x.text
-        for x in q(
-            c,
-            """SELECT f.text FROM first_reading f JOIN line l ON f.line=l.id JOIN region r ON r.id=l.region
+    lines = q(
+        c,
+        """SELECT f.text FROM first_reading f JOIN line l ON f.line=l.id JOIN region r ON r.id=l.region
  WHERE r.page=:p AND r.document=:d ORDER BY r.position,l.position""",
-            p=page["id"],
-            d=row.document,
-        )
-    )
+        p=page["id"],
+        d=row.document,
+    ).all()
+    if row.settings.get("text_source") == "original" and not lines:
+        raise ValueError("missing original")
+    return "\n".join(x.text for x in lines)
 
 
 def result_file(c, row, unit):
@@ -177,6 +204,14 @@ def source(c, row, unit):
             if prev
             else 0.0,
         )
+    if not q(
+        c,
+        """SELECT 1 FROM document d JOIN artifact a ON a.id=d.original
+        WHERE d.id=:d AND a.digest=:digest""",
+        d=row.document,
+        digest=row.settings["document_version"],
+    ).first():
+        raise ValueError("document changed")
     return dict(
         pages=[
             dict(number=p["number"], text=text_input(c, row, p))
@@ -433,6 +468,17 @@ def commit(c, row, unit, body, trace):
         or not validate(row, unit, body.output)
     ):
         raise ValueError("output")
+    if row.kind in ("integration", "export"):
+        pages = source(c, row, unit)["pages"]
+        if row.kind == "export":
+            matches = body.output["text"] == "\n\f\n".join(x["text"] for x in pages)
+        else:
+            matches = (
+                body.output.get("journey") == row.journey
+                and body.output["pages"] == pages
+            )
+        if not matches:
+            raise ValueError("wrong text or journey")
     if not limits.consume(c, row, len(raw.encode()), body.digest):
         fail(c, row, unit, "capacity", trace)
         return False

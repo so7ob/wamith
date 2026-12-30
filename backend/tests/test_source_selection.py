@@ -16,3 +16,17 @@ def test_replacement_requires_source_version_and_attempt():
     assert Submit(**payload).replaces == payload["replaces"]
     with pytest.raises(ValidationError):
         Submit(**payload, pages=[1, 1])
+
+
+def test_text_sources_are_explicit_and_exclusive():
+    spec = dict(
+        operation=uuid.uuid4(), kind="export", document="sample", text_source="ocr"
+    )
+    with pytest.raises(ValidationError):
+        Submit(**spec)
+    assert Submit(**spec, source_task=uuid.uuid4()).text_source == "ocr"
+    with pytest.raises(ValidationError):
+        Submit(**spec, source_task=uuid.uuid4(), revisions={"1": "v"})
+    spec["kind"] = "read"
+    with pytest.raises(ValidationError):
+        Submit(**spec, source_task=uuid.uuid4())
